@@ -61,6 +61,12 @@ class HudView(
     private val buttons = mutableListOf<Button>()
     private val menuItems = mutableListOf<MenuItem>()
     private var unit = 10f
+    /**
+     * The normal HUD text size. Labels scale from this, never from the paint's current
+     * size: label() sets that, so scaling from it shrank the text every frame until it
+     * vanished (0.1.6, 2026-12-05).
+     */
+    private var baseText = 10f
 
     private val hudColor = Color.rgb(108, 255, 138)
     private val warnColor = Color.rgb(255, 70, 60)
@@ -93,8 +99,7 @@ class HudView(
         line.strokeWidth = unit * 0.11f
         dashed.strokeWidth = line.strokeWidth
         dashed.pathEffect = DashPathEffect(floatArrayOf(unit * 0.5f, unit * 0.35f), 0f)
-        text.textSize = unit * 0.85f
-        shadowText.textSize = text.textSize
+        baseText = unit * 0.85f
 
         val left = margin + insetLeft
         val right = w - margin - insetRight
@@ -237,7 +242,7 @@ class HudView(
         postInvalidateOnAnimation()
     }
 
-    private fun label(canvas: Canvas, s: String, x: Float, y: Float, color: Int = hudColor, align: Paint.Align = Paint.Align.CENTER, size: Float = text.textSize) {
+    private fun label(canvas: Canvas, s: String, x: Float, y: Float, color: Int = hudColor, align: Paint.Align = Paint.Align.CENTER, size: Float = baseText) {
         shadowText.textAlign = align
         shadowText.textSize = size
         shadowText.color = Color.argb(150, 0, 0, 0)
@@ -276,7 +281,7 @@ class HudView(
             val tick = if (k > 0) unit * 0.5f else -unit * 0.5f
             canvas.drawLine(cx - half, y, cx - half, y + tick, line)
             canvas.drawLine(cx + half, y, cx + half, y + tick, line)
-            label(canvas, abs(k).toString(), cx + half + unit * 0.3f, y + unit * 0.3f, align = Paint.Align.LEFT, size = text.textSize * 0.8f)
+            label(canvas, abs(k).toString(), cx + half + unit * 0.3f, y + unit * 0.3f, align = Paint.Align.LEFT, size = baseText * 0.8f)
         }
         canvas.restore()
 
@@ -316,7 +321,7 @@ class HudView(
             if (hdg % 30 == 0) {
                 val h = ((hdg % 360) + 360) % 360
                 val name = when (h) { 0 -> "N"; 90 -> "E"; 180 -> "S"; 270 -> "W"; else -> (h / 10).toString() }
-                label(canvas, name, x, top + unit * 0.8f, size = text.textSize * 0.85f)
+                label(canvas, name, x, top + unit * 0.8f, size = baseText * 0.85f)
             }
         }
         val hd = t.headingDeg.roundToInt() % 360
@@ -337,22 +342,22 @@ class HudView(
         val bw = unit * 4.6f
         val bh = unit * 1.5f
 
-        label(canvas, "KCAS", sx, cy - bh, size = text.textSize * 0.75f)
+        label(canvas, "KCAS", sx, cy - bh, size = baseText * 0.75f)
         box(canvas, sx, cy, bw, bh)
-        label(canvas, t.calibratedKt.roundToInt().toString(), sx, cy + unit * 0.32f, size = text.textSize * 1.15f)
+        label(canvas, t.calibratedKt.roundToInt().toString(), sx, cy + unit * 0.32f, size = baseText * 1.15f)
         label(canvas, "M %.2f".format(t.mach), sx, cy + bh * 1.4f)
         val gColor = if (t.loadFactor > FlightSession.sim.spec.maxLoadFactor) warnColor else hudColor
         label(canvas, "G %.1f".format(t.loadFactor), sx, cy + bh * 2.3f, color = gColor)
-        label(canvas, "α %.0f".format(t.alphaDeg), sx, cy + bh * 3.2f, size = text.textSize * 0.8f)
+        label(canvas, "α %.0f".format(t.alphaDeg), sx, cy + bh * 3.2f, size = baseText * 0.8f)
 
-        label(canvas, "FEET", ax, cy - bh, size = text.textSize * 0.75f)
+        label(canvas, "FEET", ax, cy - bh, size = baseText * 0.75f)
         box(canvas, ax, cy, bw * 1.15f, bh)
         val alt = t.altitudeFt
         val altText = if (alt < 1000) alt.roundToInt().toString() else "%,d".format((alt / 10).roundToInt() * 10)
-        label(canvas, altText, ax, cy + unit * 0.32f, size = text.textSize * 1.15f)
+        label(canvas, altText, ax, cy + unit * 0.32f, size = baseText * 1.15f)
         val vs = (t.verticalSpeedFpm / 10).roundToInt() * 10
-        label(canvas, (if (vs > 0) "+" else "") + "%,d".format(vs) + " fpm", ax, cy + bh * 1.4f, size = text.textSize * 0.85f)
-        label(canvas, "GS %d".format(t.groundKt.roundToInt()), ax, cy + bh * 2.3f, size = text.textSize * 0.8f)
+        label(canvas, (if (vs > 0) "+" else "") + "%,d".format(vs) + " fpm", ax, cy + bh * 1.4f, size = baseText * 0.85f)
+        label(canvas, "GS %d".format(t.groundKt.roundToInt()), ax, cy + bh * 2.3f, size = baseText * 0.8f)
     }
 
     private fun drawWarnings(canvas: Canvas, t: Telemetry) {
@@ -369,7 +374,7 @@ class HudView(
         if (t.speedBrake) warnings += "SPEED BRAKE" to amberColor
         var y = height * 0.80f
         for ((s, c) in warnings) {
-            label(canvas, s, width / 2f, y, color = c, size = text.textSize * 1.1f)
+            label(canvas, s, width / 2f, y, color = c, size = baseText * 1.1f)
             y -= unit * 1.4f
         }
     }
@@ -390,7 +395,7 @@ class HudView(
         val pct = (throttle * 100).roundToInt()
         val ab = throttle > PilotInput.AFTERBURNER_START
         label(canvas, if (ab) "AB" else "$pct%", r.centerX(), r.top - unit * 0.5f, color = if (ab) amberColor else hudColor)
-        label(canvas, "FUEL %d".format(t.fuelKg.roundToInt()), r.left, r.bottom + unit * 1.0f, align = Paint.Align.LEFT, size = text.textSize * 0.75f)
+        label(canvas, "FUEL %d".format(t.fuelKg.roundToInt()), r.left, r.bottom + unit * 1.0f, align = Paint.Align.LEFT, size = baseText * 0.75f)
     }
 
     private fun drawButtons(canvas: Canvas, t: Telemetry) {
@@ -406,7 +411,7 @@ class HudView(
             canvas.drawRoundRect(b.rect, unit * 0.4f, unit * 0.4f, fill)
             line.color = hudColor
             canvas.drawRoundRect(b.rect, unit * 0.4f, unit * 0.4f, line)
-            label(canvas, title, b.rect.centerX(), b.rect.centerY() + unit * 0.3f, size = text.textSize * 0.85f)
+            label(canvas, title, b.rect.centerX(), b.rect.centerY() + unit * 0.3f, size = baseText * 0.85f)
         }
         if (!touchStick && !tilt.available) {
             label(canvas, "No tilt sensor: switch to touch stick in MENU", width / 2f, height * 0.9f, color = amberColor)
@@ -427,7 +432,7 @@ class HudView(
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill)
 
         val title = if (t.crashed) "CRASHED: ${t.crashReason}" else "PAUSED"
-        label(canvas, title, width / 2f, margin + unit * 1.6f, color = if (t.crashed) warnColor else hudColor, size = text.textSize * 1.3f)
+        label(canvas, title, width / 2f, margin + unit * 1.6f, color = if (t.crashed) warnColor else hudColor, size = baseText * 1.3f)
 
         menuItems.clear()
         val items = mutableListOf<Pair<String, () -> Unit>>()
@@ -462,18 +467,18 @@ class HudView(
             canvas.drawRoundRect(rect, unit * 0.4f, unit * 0.4f, fill)
             line.color = hudColor
             canvas.drawRoundRect(rect, unit * 0.4f, unit * 0.4f, line)
-            label(canvas, item.first, rect.centerX(), rect.centerY() + unit * 0.3f, size = text.textSize * 0.85f)
+            label(canvas, item.first, rect.centerX(), rect.centerY() + unit * 0.3f, size = baseText * 0.85f)
         }
         top += rows * (rowH + gap) + unit
         label(
             canvas,
             "Tilt like a steering wheel to roll; tip the top edge away to dive. Back again to quit.",
-            width / 2f, min(top, height - unit * 2.2f), size = text.textSize * 0.7f,
+            width / 2f, min(top, height - unit * 2.2f), size = baseText * 0.7f,
         )
         label(
             canvas,
             "${FlightSession.sim.spec.name} · version ${jetsim.app.BuildConfig.VERSION_NAME}",
-            width / 2f, height - margin, size = text.textSize * 0.7f,
+            width / 2f, height - margin, size = baseText * 0.7f,
         )
     }
 }
