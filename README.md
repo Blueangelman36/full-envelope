@@ -79,7 +79,12 @@ To update later: install the newer `.apk` the same way. Settings are kept.
     steering. Fuselage, tail and wingtips can scrape or crash.
   - Fly-by-wire: the stick commands pitch and roll rates, limited to 9 g.
 - **Graphics** (`jetsim/render`): OpenGL ES 3. Everything is drawn relative to the camera
-  in double precision, so nothing jitters far from the runway.
+  in double precision, so nothing jitters far from the runway. A faceted stealth-fighter
+  model with glossy canopy and moving tailplanes; farmland with crop rows, hedges, woods
+  and roads; an airfield with taxiways, runway and approach lights; scattered cumulus;
+  contrails above about 25,000 ft and wingtip vapour in hard pulls; an afterburner plume
+  with shock diamonds. CI compiles every shader before building, since a shader error
+  would only show on the phone.
 - **Phone** (`jetsim/app`): the gravity sensor for tilt, a HUD and controls drawn on top.
 - **Delivery**: GitHub Actions runs the tests, builds a signed APK and publishes it to
   Releases. No Play Store, no accounts beyond GitHub, $0.
@@ -111,7 +116,8 @@ measured into the CI log.
   feel are untested. If pitch feels backwards, **MENU → Pitch: inverted**.
 - The aircraft's numbers are approximate public figures for its class plus textbook
   stability values, tuned until the tests pass. They are not manufacturer data.
-- Rendering has only been compiled, not seen.
+- The graphics pass of 2026-12-05 (clouds, trails, new model, airfield) has been
+  compiled and its shaders validated, but not yet seen on a phone.
 
 ## Troubleshooting
 

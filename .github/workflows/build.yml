@@ -27,6 +27,12 @@ jobs:
             exit 1
           fi
 
+      # The shaders only compile on the phone's GPU, where an error is a crash at start-up.
+      - name: Shaders compile
+        run: |
+          sudo apt-get install -y -qq glslang-tools > /dev/null
+          python3 tools/check_shaders.py
+
       - uses: actions/setup-java@v6
         with:
           distribution: temurin

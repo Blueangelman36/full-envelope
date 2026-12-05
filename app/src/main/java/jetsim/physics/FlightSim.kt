@@ -56,6 +56,9 @@ data class Telemetry(
     val onGround: Boolean,
     val brakes: Boolean,
     val speedBrake: Boolean,
+    /** Control surface positions in radians, for drawing them moving. */
+    val elevatorRad: Double,
+    val aileronRad: Double,
     val stall: Double,
     val stallWarning: Boolean,
     val crashed: Boolean,
@@ -415,6 +418,8 @@ class FlightSim(val spec: AircraftSpec) {
             onGround = wheelsLoaded,
             brakes = input.brakes,
             speedBrake = input.speedBrake,
+            elevatorRad = lastSurfaces.elevator,
+            aileronRad = lastSurfaces.aileron,
             stall = stall,
             stallWarning = !wheelsLoaded && tas > 20 && (abs(alpha) > stallAngle - 3.0.rad() || stall > 0.05),
             crashed = crashed,

@@ -34,8 +34,16 @@ only pass/fail.
   stiff; a larger step makes them unstable.
 - **Positions are doubles and rendering is camera-relative.** Converting world positions
   to float before subtracting the camera makes everything jitter far from the origin.
-- **The ground pattern offset wraps at 48 km**, a multiple of every pattern size in the
-  ground shader (400 m, 6 km, 25 m). Change one and keep the period a multiple of all.
+- **The ground pattern offset wraps at 48 km**, so every pattern size in the ground
+  shader must divide 48,000 m (fields 400, rows 5, roads 2400, woods 1500, light 6000 and
+  960, grain 25). A size that doesn't makes the whole ground jump when the camera crosses
+  a wrap boundary.
+- **Shaders live in `render/Shaders.kt` as `const val NAME_VS` / `NAME_FS`** so
+  `tools/check_shaders.py` can compile them in CI. Keep that naming, and no `$` inside.
+- **The lit shader's fourth colour channel is gloss** (0 matt to 1 glass); below zero
+  marks a light (drawn unlit at full brightness). For the flame (`uUnlit`) it is opacity.
+- **HUD labels scale from `baseText`, never from the paint's current size.** label() sets
+  the paint's size, so scaling from it shrank the text to nothing within a second (0.1.6).
 - **Tilt is measured against the calibration taken at each flight start**, not against
   absolute upright, because people hold phones tilted back.
 - **The fly-by-wire integrator starts from the current elevator at lift-off**
