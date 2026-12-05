@@ -14,7 +14,7 @@ fun kit(key: String): String = kit.getProperty(key)?.trim()?.takeIf { it.isNotEm
     ?: error("release-kit.properties: $key is missing")
 
 val appId = kit("applicationId")
-require(Regex("^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$").matches(appId)) {
+require(Regex("""^[a-z][a-z0-9_]*([.][a-z][a-z0-9_]*)+$""").matches(appId)) {
     "release-kit.properties: applicationId '$appId' must look like io.github.yourname.myapp"
 }
 val versionPrefix = kit("versionPrefix")
