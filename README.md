@@ -117,6 +117,9 @@ measured into the CI log.
 
 **"App not installed" when updating.** The installed copy was signed with a different key
 (for example a debug build from a run's artifacts). Uninstall it, then install the release.
+Every release is signed by the key whose certificate SHA-256 is
+`53c2f520985cd2ab6fc57a3a3317507254a75cc9aaa6a38bf8fbaea1d7071e43` (first release, build-6,
+2026-12-05); the build log's "Show which key signed the APK" step prints it for each build.
 
 **The build fails at "Check the release key is set up".** Step 1 hasn't been done, or a
 secret is misnamed. The run still has a debug APK under **Artifacts**, which installs but
