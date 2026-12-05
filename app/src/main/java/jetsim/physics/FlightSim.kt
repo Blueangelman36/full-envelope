@@ -24,7 +24,7 @@ data class PilotInput(
 /** Where a flight starts. */
 enum class StartPoint(val label: String, val throttle: Double, val brakes: Boolean) {
     RUNWAY("Runway, ready for take-off", 0.0, true),
-    AIR_LOW("In the air, 10,000 ft", 0.55, false),
+    AIR_LOW("In the air, 10,000 ft", 0.45, false),
     HIGH_FAST("High and fast, 45,000 ft, Mach 1.5", 0.8, false),
     APPROACH("Final approach, 5 miles out", 0.45, false),
 }

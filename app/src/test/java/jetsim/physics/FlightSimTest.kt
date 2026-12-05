@@ -66,7 +66,7 @@ class FlightSimTest {
     fun handsOffFlightStaysUnderControl() {
         val s = sim(StartPoint.AIR_LOW)
         val start = s.telemetry()
-        s.fly(60.0) { PilotInput(throttle = 0.55) }
+        s.fly(60.0) { PilotInput(throttle = 0.45) }
         val t = s.telemetry()
         println("hands off: start ${start.summary()}\n           end   ${t.summary()}")
         assertFalse(t.crashed)
@@ -78,13 +78,13 @@ class FlightSimTest {
     @Test
     fun stickRightRollsRight() {
         val s = sim(StartPoint.AIR_LOW)
-        s.fly(1.0) { PilotInput(throttle = 0.55, roll = 1.0) }
+        s.fly(1.0) { PilotInput(throttle = 0.45, roll = 1.0) }
         val t = s.telemetry()
         println("roll: ${t.summary()}")
         assertTrue("one second of full right stick should roll well right, got ${t.rollDeg}", t.rollDeg > 60)
         // And stop when the stick is centred.
         val before = s.telemetry().rollDeg
-        s.fly(2.0) { PilotInput(throttle = 0.55) }
+        s.fly(2.0) { PilotInput(throttle = 0.45) }
         val after = s.telemetry().rollDeg
         println("roll after release: $before -> $after")
         assertTrue("roll should stop with the stick centred ($before -> $after)", abs(wrapPi((after - before).rad())).deg() < 40)
@@ -96,7 +96,7 @@ class FlightSimTest {
         var maxG = 0.0
         s.fly(3.0) { t ->
             maxG = maxOf(maxG, t.loadFactor)
-            PilotInput(throttle = 0.55, pitch = 1.0)
+            PilotInput(throttle = 0.45, pitch = 1.0)
         }
         val t = s.telemetry()
         println("pull: max ${"%.2f".format(maxG)} g; ${t.summary()}")
@@ -135,7 +135,9 @@ class FlightSimTest {
     @Test
     fun divingIntoTheGroundCrashes() {
         val s = sim(StartPoint.AIR_LOW)
-        s.fly(120.0) { PilotInput(throttle = 0.55, pitch = -1.0) }
+        // Hold a 30-degree dive. (Holding the stick forward would fly an outside loop:
+        // the stick commands a pitch rate, not an angle.)
+        s.fly(120.0) { t -> PilotInput(throttle = 0.45, pitch = ((-30 - t.pitchDeg) / 10).coerceIn(-1.0, 1.0)) }
         val t = s.telemetry()
         println("dive: ${t.summary()}")
         assertTrue("should have crashed", t.crashed)
@@ -157,7 +159,8 @@ class FlightSimTest {
         val s = sim(StartPoint.APPROACH)
         var touchdownSink = 0.0
         var touched = false
-        s.fly(150.0) { t ->
+        // About 125 s to the touchdown point at 75 m/s, then the roll-out.
+        s.fly(200.0) { t ->
             if (!touched && t.onGround) {
                 touched = true
                 touchdownSink = t.verticalSpeedFpm
@@ -182,6 +185,8 @@ class FlightSimTest {
         println("landing: touched down at ${"%.0f".format(touchdownSink)} fpm; ${t.summary()}")
         assertTrue("should have touched down", touched)
         assertFalse("crashed: ${t.crashReason}", t.crashed)
-        assertTrue("should stop on the runway, ground speed ${t.groundKt} kt", t.groundKt < 5)
+        assertTrue("should stop, ground speed ${t.groundKt} kt", t.groundKt < 5)
+        assertTrue("should stop on the runway, at ${t.position.x} m", t.position.x in 0.0..FlightSim.RUNWAY_LENGTH_M)
+        assertTrue("touchdown should be gentle, $touchdownSink fpm", touchdownSink > -600)
     }
 }
