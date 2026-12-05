@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A jet seen from above, climbing. 108dp canvas; the inner 66dp is always visible. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M54,28 L58,44 L76,62 L76,66 L58,60 L58,70 L66,76 L66,79 L54,76 L42,79 L42,76 L50,70 L50,60 L32,66 L32,62 L50,44 Z" />
+</vector>

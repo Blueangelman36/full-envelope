@@ -1,0 +1,122 @@
+# Every push: unit tests (the flight-model checks) and a build. Every push to main, with the
+# signing secrets set: a signed APK published to Releases, which you install on the phone.
+# README -> "Install it" has the one-time key setup. Adapted from android-release-kit.
+
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write   # publishing releases
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # This repository is public. A signing key committed here can never be taken back.
+      - name: No signing key or secrets file is committed
+        run: |
+          bad=$(git ls-files | grep -Ei '\.(p12|pfx|jks|keystore|pem|key|b64)$|(^|/)\.env(\..*)?$|(^|/)local\.properties$' || true)
+          if [ -n "$bad" ]; then
+            echo "::error::These files must not be in the repository: $bad"
+            echo "Remove them (git rm --cached <file>), then make a new key: this one has been published."
+            exit 1
+          fi
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      # Android 17 (API 37.2) to compile against; same packages as NearestPlane.
+      - name: Set up the Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platforms;android-37.2 build-tools;36.0.0 platform-tools'
+
+      # No Gradle wrapper in the repo (its jar is a binary); CI runs a pinned Gradle.
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '9.7.1'
+
+      - name: Flight-model and unit tests
+        run: gradle --no-daemon testDebugUnitTest
+
+      # With the signing secrets: a release APK signed with the app's one key, the only kind
+      # ever published. Without them (Dependabot, forks, or before the key is set up): a debug
+      # APK, which proves the code builds and is kept only as this run's artifact.
+      - name: Build the app
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          name="${GITHUB_REPOSITORY#*/}"
+          mkdir -p dist
+          if [ -n "$SIGNING_KEYSTORE_BASE64" ]; then
+            printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.p12"
+            export SIGNING_KEYSTORE_PATH="$RUNNER_TEMP/release.p12"
+            gradle --no-daemon assembleRelease
+            rm -f "$RUNNER_TEMP/release.p12"
+            cp app/build/outputs/apk/release/app-release.apk "dist/$name.apk"
+            echo "SIGNED=true" >> "$GITHUB_ENV"
+          else
+            gradle --no-daemon assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk "dist/$name-debug.apk"
+          fi
+          echo "APK=$(ls dist/*.apk)" >> "$GITHUB_ENV"
+
+      # The tag and release name are read from the APK itself, so they can't disagree with it.
+      - name: Read the version from the APK
+        run: |
+          AAPT2=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
+          badging=$("$AAPT2" dump badging "$APK")
+          code=$(echo "$badging" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)
+          name=$(echo "$badging" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -1)
+          label=$(echo "$badging" | sed -n "s/^application-label:'\(.*\)'$/\1/p" | head -1)
+          [ -n "$code" ] && [ -n "$name" ] || { echo "::error::could not read the version from $APK"; exit 1; }
+          echo "VERSION_CODE=$code" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=$name" >> "$GITHUB_ENV"
+          echo "APP_LABEL=${label:-App}" >> "$GITHUB_ENV"
+          echo "versionCode $code, versionName $name, label ${label:-?}"
+
+      # A wrong key is otherwise invisible until a phone refuses the update.
+      - name: Show which key signed the APK
+        run: |
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$APKSIGNER" verify --print-certs "$APK" | grep -E "certificate (DN|SHA-256)"
+          (cd dist && sha256sum *.apk | tee SHA256SUMS)
+          echo "SHA_LINE=$(cat dist/SHA256SUMS)" >> "$GITHUB_ENV"
+
+      - name: Upload the APK to this run
+        uses: actions/upload-artifact@v7
+        with:
+          name: apk
+          path: dist/
+
+      # Never publish an APK that phones with the release installed could not update to.
+      - name: Check the release key is set up
+        if: github.ref == 'refs/heads/main' && env.SIGNED != 'true'
+        run: |
+          echo "::error::The signing secrets are missing, so nothing was published. See README -> Install it, step 1. The debug APK is attached to this run as an artifact."
+          exit 1
+
+      # Tagged build-<versionCode>, the same scheme as android-release-kit's update check.
+      - name: Publish to Releases
+        if: github.ref == 'refs/heads/main' && env.SIGNED == 'true'
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: build-${{ env.VERSION_CODE }}
+          name: ${{ env.APP_LABEL }} ${{ env.VERSION_NAME }}
+          body: |
+            Open this page on your Android phone and tap the .apk below to install or update.
+
+            `SHA-256: ${{ env.SHA_LINE }}`
+            If the file you downloaded doesn't match, the download was cut short: download it again.
+          files: dist/*.apk
+          make_latest: true

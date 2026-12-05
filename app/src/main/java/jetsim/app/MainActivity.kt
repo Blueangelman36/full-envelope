@@ -1,0 +1,124 @@
+package jetsim.app
+
+import android.app.Activity
+import android.content.Context
+import android.hardware.SensorManager
+import android.opengl.GLSurfaceView
+import android.os.Build
+import android.os.Bundle
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.window.OnBackInvokedDispatcher
+import jetsim.render.SceneRenderer
+import javax.microedition.khronos.egl.EGL10
+import javax.microedition.khronos.egl.EGLConfig
+import javax.microedition.khronos.egl.EGLDisplay
+
+class MainActivity : Activity() {
+    private lateinit var glView: GLSurfaceView
+    private lateinit var hud: HudView
+    private lateinit var tilt: TiltInput
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (Build.VERSION.SDK_INT >= 28) {
+            window.attributes.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+
+        tilt = TiltInput(getSystemService(Context.SENSOR_SERVICE) as SensorManager) { displayRotation() }
+
+        glView = GLSurfaceView(this).apply {
+            setEGLContextClientVersion(3)
+            setEGLConfigChooser(MultisampleConfigChooser())
+            preserveEGLContextOnPause = true
+            setRenderer(SceneRenderer())
+            renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+        }
+        hud = HudView(this, tilt, getSharedPreferences("settings", MODE_PRIVATE)) { finish() }
+
+        setContentView(FrameLayout(this).apply {
+            addView(glView)
+            addView(hud)
+        })
+
+        if (Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { hud.onBack() }
+        }
+    }
+
+    @Deprecated("Used only before Android 13; newer versions use the OnBackInvokedCallback.")
+    override fun onBackPressed() {
+        hud.onBack()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun displayRotation(): Int =
+        if (Build.VERSION.SDK_INT >= 30) display?.rotation ?: 0 else windowManager.defaultDisplay.rotation
+
+    override fun onResume() {
+        super.onResume()
+        hideSystemBars()
+        glView.onResume()
+        tilt.start()
+    }
+
+    override fun onPause() {
+        // Pause the flight: coming back to an aircraft that flew itself into the ground is no fun.
+        hud.pause()
+        tilt.stop()
+        glView.onPause()
+        super.onPause()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideSystemBars()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun hideSystemBars() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.insetsController?.let {
+                it.hide(WindowInsets.Type.systemBars())
+                it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        } else {
+            window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                or View.SYSTEM_UI_FLAG_FULLSCREEN
+                or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN)
+        }
+    }
+}
+
+/** 4x anti-aliasing where the GPU offers it, plain 24-bit depth otherwise. */
+private class MultisampleConfigChooser : GLSurfaceView.EGLConfigChooser {
+    private val esThreeBit = 0x40 // EGL_OPENGL_ES3_BIT_KHR
+
+    override fun chooseConfig(egl: EGL10, display: EGLDisplay): EGLConfig {
+        val attempts = listOf(
+            intArrayOf(EGL10.EGL_SAMPLE_BUFFERS, 1, EGL10.EGL_SAMPLES, 4, EGL10.EGL_DEPTH_SIZE, 24),
+            intArrayOf(EGL10.EGL_DEPTH_SIZE, 24),
+            intArrayOf(EGL10.EGL_DEPTH_SIZE, 16),
+        )
+        for (extra in attempts) {
+            val attribs = intArrayOf(
+                EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8,
+                EGL10.EGL_RENDERABLE_TYPE, esThreeBit,
+            ) + extra + intArrayOf(EGL10.EGL_NONE)
+            val configs = arrayOfNulls<EGLConfig>(1)
+            val count = IntArray(1)
+            if (egl.eglChooseConfig(display, attribs, configs, 1, count) && count[0] > 0) {
+                return configs[0]!!
+            }
+        }
+        throw IllegalStateException("No OpenGL ES 3 configuration on this device")
+    }
+}
