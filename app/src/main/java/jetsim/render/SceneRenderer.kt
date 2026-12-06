@@ -412,8 +412,8 @@ class SceneRenderer : GLSurfaceView.Renderer {
         val tile = Meshes.CLOUD_TILE_M
         val tx = floor(eye.x / tile)
         val ty = floor(eye.y / tile)
-        val reach = if (altitude > 5000 && FlightSession.settings.graphics != Graphics.LOW) 2 else 1
-        for (i in -reach..reach) for (j in -reach..reach) {
+        val tiles = if (altitude > 5000 && FlightSession.settings.graphics != Graphics.LOW) 2 else 1
+        for (i in -tiles..tiles) for (j in -tiles..tiles) {
             worldModel(Vec3((tx + i) * tile, (ty + j) * tile, 0.0) - eye, Quat.IDENTITY)
             GLES30.glUniformMatrix4fv(loc(cloudProgram, "uModel"), 1, false, model, 0)
             cloudMesh.draw()
