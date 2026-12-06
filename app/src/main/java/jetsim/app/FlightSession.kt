@@ -7,7 +7,20 @@ import jetsim.physics.StartPoint
 import jetsim.physics.Telemetry
 import java.util.concurrent.ConcurrentLinkedQueue
 
-enum class CameraView(val label: String) { CHASE("Chase"), COCKPIT("Cockpit"), TOWER("Tower") }
+/** Camera views, in the order the VIEW button cycles through them. */
+enum class CameraView(val label: String) {
+    /** Behind the aircraft, following it smoothly; drag to swing round it, pinch to zoom. */
+    CHASE("Chase"),
+    /** Bolted to the aircraft: it stays where you put it relative to the jet, horizon and all. */
+    LOCKED("Locked"),
+    COCKPIT("Cockpit"),
+    /** A camera left beside the flight path that watches the aircraft go by. */
+    FLYBY("Fly-by"),
+    TOWER("Tower"),
+}
+
+/** How the user has moved a view's camera from its default: swung round, tilted, zoomed. */
+data class CamAdjust(val yawDeg: Double = 0.0, val pitchDeg: Double = 0.0, val zoom: Double = 1.0)
 
 sealed interface Command {
     data class Reset(val start: StartPoint) : Command
@@ -28,6 +41,10 @@ object FlightSession {
     @Volatile var input = PilotInput(brakes = true)
     @Volatile var paused = false
     @Volatile var view = CameraView.CHASE
+    /** Per-view camera adjustments; replaced whole (never mutated) so the GL thread reads a consistent one. */
+    @Volatile var camAdjust: Map<CameraView, CamAdjust> = emptyMap()
+
+    fun adjust(v: CameraView) = camAdjust[v] ?: CamAdjust()
     /** Set by the GL thread after a reset, so the UI can re-centre the tilt and the throttle. */
     @Volatile var resetCount = 0
 }

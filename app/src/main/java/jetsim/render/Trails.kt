@@ -40,7 +40,7 @@ class Trails {
         lastEmit = t.timeS
 
         // Contrails form in the cold air of the upper troposphere and lower stratosphere.
-        val alt = t.heightAboveGroundM
+        val alt = t.altitudeFt * 0.3048
         val contrailOn = !t.crashed && t.thrustN > 0 && alt in 7500.0..16500.0
         for ((i, nozzle) in spec.nozzles.take(2).withIndex()) {
             emit(contrails[i], t.position + t.attitude.rotate(nozzle + Vec3(-2.0, 0.0, 0.0)), contrailOn, t.timeS)

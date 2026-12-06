@@ -34,20 +34,39 @@ only pass/fail.
   stiff; a larger step makes them unstable.
 - **Positions are doubles and rendering is camera-relative.** Converting world positions
   to float before subtracting the camera makes everything jitter far from the origin.
-- **The ground pattern offset wraps at 48 km**, so every pattern size in the ground
-  shader must divide 48,000 m (fields 400, rows 5, roads 2400, woods 1500, light 6000 and
-  960, grain 25). A size that doesn't makes the whole ground jump when the camera crosses
-  a wrap boundary.
-- **Shaders live in `render/Shaders.kt` as `const val NAME_VS` / `NAME_FS`** so
-  `tools/check_shaders.py` can compile them in CI. Keep that naming, and no `$` inside.
+- **The terrain height function exists twice**: `physics/Terrain.kt` (flight model) and
+  `TERRAIN_GLSL` in `render/Shaders.kt` (drawing). Change both together, number for
+  number, or the jet lands on ground drawn somewhere else. The lattice hash is 32-bit
+  integer arithmetic on purpose (GPU float hashes differ between phones), with +65536
+  added so GLSL never converts a negative int to uint.
+- **The ground pattern offset wraps at 48 km**, so every pattern size on `vWrap` in the
+  terrain shader must divide 48,000 m (the list is in the comment above TERRAIN_FS). A
+  size that doesn't makes the whole ground jump when the camera crosses a wrap boundary.
+  Heights, lakes and mountains use the unwrapped `vWorld` instead.
+- **Terrain grids are snapped to twice their own spacing** and drawn finest first. The
+  stencil's low 7 bits hold 127 - level, so a coarser grid only draws where no finer one
+  did; bit 0x80 stops the shadow darkening a pixel twice. Unsnapped grids make hills swim.
+- **Shaders live in `render/Shaders.kt` as `const val NAME_VS` / `NAME_FS`**, built with
+  `+` from raw strings and shared snippets (`NOISE_GLSL`, `TERRAIN_GLSL`, `ATMOS_GLSL`).
+  `tools/check_shaders.py` assembles them the same way and compiles them in CI. Keep that
+  naming and form, and no `$` inside.
 - **The lit shader's fourth colour channel is gloss** (0 matt to 1 glass); below zero
   marks a light (drawn unlit at full brightness). For the flame (`uUnlit`) it is opacity.
+  Gloss 0.25-0.35 means aircraft skin: with `uDetail` on, it gets panel lines and
+  camouflage. Gloss above 0.95 is glass (see-through face-on).
+- **Aircraft parts turn about hinges** (`Part.pivot`, `Part.axis`): a positive angle about
+  a +y hinge moves a trailing edge down; hinge axes are turned to point right (+y), or up
+  for the fins, so one angle moves both sides alike. `SceneRenderer.partAngle` has the
+  signs for each part.
 - **HUD labels scale from `baseText`, never from the paint's current size.** label() sets
   the paint's size, so scaling from it shrank the text to nothing within a second (0.1.6).
 - **Tilt is measured against the calibration taken at each flight start**, not against
   absolute upright, because people hold phones tilted back.
 - **The fly-by-wire integrator starts from the current elevator at lift-off**
   ("bumpless transfer"); without it the nose jumps as the wheels leave the ground.
+
+- **When editing files with Python on Windows, pass `encoding="utf-8"`.** The default is
+  cp1252, which once turned the HUD's `·` into invalid UTF-8.
 
 ## Coordinates
 

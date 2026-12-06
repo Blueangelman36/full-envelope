@@ -62,10 +62,11 @@ object Aero {
     fun stallAngle(spec: AircraftSpec, mach: Double): Double =
         spec.alphaStallRad * (1 - 0.3 * ((mach - 0.3) / 0.6).coerceIn(0.0, 1.0))
 
-    fun liftCoefficient(spec: AircraftSpec, alpha: Double, mach: Double): Pair<Double, Double> {
-        val stallAlpha = stallAngle(spec, mach)
+    /** Lift coefficient and how stalled the wing is (0..1). Flaps add lift but stall a little earlier. */
+    fun liftCoefficient(spec: AircraftSpec, alpha: Double, mach: Double, flaps: Double = 0.0): Pair<Double, Double> {
+        val stallAlpha = stallAngle(spec, mach) - 2.0.rad() * flaps
         val s = smoothstep(stallAlpha, stallAlpha + 0.15, abs(alpha))
-        val linear = spec.cl0 + spec.clAlpha * liftSlopeFactor(mach) * alpha
+        val linear = spec.cl0 + spec.flapCl * flaps + spec.clAlpha * liftSlopeFactor(mach) * alpha
         val flatPlate = spec.flatPlateCl * sin(2 * alpha)
         return Pair((1 - s) * linear + s * flatPlate, s)
     }
@@ -76,8 +77,10 @@ object Aero {
         omegaBody: Vec3,
         atmosphere: Atmosphere.State,
         surfaces: Surfaces,
-        gearDown: Boolean,
-        speedBrake: Boolean,
+        /** Landing gear, 0 up .. 1 down; speed brake and flaps, 0 in .. 1 fully out. */
+        gear: Double,
+        speedBrake: Double,
+        flaps: Double = 0.0,
     ): AeroResult {
         val v = airVelocityBody.length()
         if (v < 0.5) {
@@ -90,7 +93,7 @@ object Aero {
         val mach = v / atmosphere.speedOfSound
         val qbar = 0.5 * atmosphere.density * v * v
 
-        val (cl, stall) = liftCoefficient(spec, alpha, mach)
+        val (cl, stall) = liftCoefficient(spec, alpha, mach, flaps)
 
         val inducedK = spec.inducedK * (1 + 0.5 * max(0.0, mach - 0.9))
         val cd = spec.cd0 +
@@ -98,8 +101,9 @@ object Aero {
             (1 - stall) * inducedK * cl * cl +
             stall * 1.8 * sin(alpha) * sin(alpha) +
             0.5 * sin(beta) * sin(beta) +
-            (if (gearDown) spec.gearDragCd else 0.0) +
-            (if (speedBrake) spec.brakeDragCd else 0.0)
+            spec.gearDragCd * gear +
+            spec.brakeDragCd * speedBrake +
+            spec.flapCd * flaps
 
         // Controls lose authority supersonic (same factor as lift slope, capped
         // at its low-speed value) and in a stall.
@@ -120,7 +124,7 @@ object Aero {
 
         val cy = spec.cyBeta * beta + -0.15 * dr
         val cRoll = spec.clBeta * beta + spec.clP * pHat + spec.clR * rHat + spec.clDa * da + spec.clDr * dr
-        val cPitch = spec.cm0 + cmAlpha * sin(alpha) + spec.cmQ * qHat + spec.cmDe * de
+        val cPitch = spec.cm0 + spec.flapCm * flaps + cmAlpha * sin(alpha) + spec.cmQ * qHat + spec.cmDe * de
         val cYaw = spec.cnBeta * sin(beta) + spec.cnR * rHat + spec.cnP * pHat + spec.cnDa * da + spec.cnDr * dr
 
         val qs = qbar * spec.wingAreaM2

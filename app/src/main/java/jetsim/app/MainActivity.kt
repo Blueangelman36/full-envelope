@@ -98,13 +98,18 @@ class MainActivity : Activity() {
     }
 }
 
-/** 4x anti-aliasing where the GPU offers it, plain 24-bit depth otherwise. */
+/**
+ * 4x anti-aliasing and an 8-bit stencil buffer where the GPU offers them (the terrain and
+ * the aircraft's shadow use the stencil); less where it doesn't.
+ */
 private class MultisampleConfigChooser : GLSurfaceView.EGLConfigChooser {
     private val esThreeBit = 0x40 // EGL_OPENGL_ES3_BIT_KHR
 
     override fun chooseConfig(egl: EGL10, display: EGLDisplay): EGLConfig {
         val attempts = listOf(
+            intArrayOf(EGL10.EGL_SAMPLE_BUFFERS, 1, EGL10.EGL_SAMPLES, 4, EGL10.EGL_DEPTH_SIZE, 24, EGL10.EGL_STENCIL_SIZE, 8),
             intArrayOf(EGL10.EGL_SAMPLE_BUFFERS, 1, EGL10.EGL_SAMPLES, 4, EGL10.EGL_DEPTH_SIZE, 24),
+            intArrayOf(EGL10.EGL_DEPTH_SIZE, 24, EGL10.EGL_STENCIL_SIZE, 8),
             intArrayOf(EGL10.EGL_DEPTH_SIZE, 24),
             intArrayOf(EGL10.EGL_DEPTH_SIZE, 16),
         )

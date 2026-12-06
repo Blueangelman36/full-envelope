@@ -15,6 +15,8 @@ data class PilotInput(
     val throttle: Double = 0.0,
     val brakes: Boolean = false,
     val speedBrake: Boolean = false,
+    /** Flap lever: 0 up, 0.5 take-off, 1 landing. */
+    val flaps: Double = 0.0,
 ) {
     companion object {
         const val AFTERBURNER_START = 0.85
@@ -22,11 +24,11 @@ data class PilotInput(
 }
 
 /** Where a flight starts. */
-enum class StartPoint(val label: String, val throttle: Double, val brakes: Boolean) {
-    RUNWAY("Runway, ready for take-off", 0.0, true),
-    AIR_LOW("In the air, 10,000 ft", 0.45, false),
-    HIGH_FAST("High and fast, 45,000 ft, Mach 1.5", 0.8, false),
-    APPROACH("Final approach, 5 miles out", 0.45, false),
+enum class StartPoint(val label: String, val throttle: Double, val brakes: Boolean, val flaps: Double) {
+    RUNWAY("Runway, ready for take-off", 0.0, true, 0.5),
+    AIR_LOW("In the air, 10,000 ft", 0.45, false, 0.0),
+    HIGH_FAST("High and fast, 45,000 ft, Mach 1.5", 0.8, false, 0.0),
+    APPROACH("Final approach, 5 miles out", 0.45, false, 1.0),
 }
 
 /** A snapshot for the HUD and the renderer. Immutable, so another thread can read it safely. */
@@ -36,6 +38,8 @@ data class Telemetry(
     val velocity: Vec3,
     val altitudeFt: Double,
     val heightAboveGroundM: Double,
+    /** Height of the ground under the aircraft, metres above sea level. */
+    val groundHeightM: Double,
     val calibratedKt: Double,
     val trueKt: Double,
     val groundKt: Double,
@@ -52,13 +56,22 @@ data class Telemetry(
     val thrustN: Double,
     val fuelKg: Double,
     val fuelCapacityKg: Double,
+    /** Where the gear handle is. */
     val gearDown: Boolean,
+    /** Where the gear actually is: 0 up and stowed, 1 down and locked. */
+    val gearPosition: Double,
+    /** Flaps and speed brake, 0 in .. 1 fully out. */
+    val flapPosition: Double,
+    val speedBrakePosition: Double,
+    /** How far each gear leg's strut is pushed in, metres, in [AircraftSpec.gear] order. */
+    val strutCompressionM: List<Double>,
     val onGround: Boolean,
     val brakes: Boolean,
     val speedBrake: Boolean,
     /** Control surface positions in radians, for drawing them moving. */
     val elevatorRad: Double,
     val aileronRad: Double,
+    val rudderRad: Double,
     val stall: Double,
     val stallWarning: Boolean,
     val crashed: Boolean,
@@ -68,7 +81,7 @@ data class Telemetry(
 )
 
 /**
- * Six-degree-of-freedom rigid-body flight model over flat ground at sea level.
+ * Six-degree-of-freedom rigid-body flight model over the [Terrain].
  *
  * Runs at a fixed [STEP] (240 Hz) whatever the frame rate, so the landing-gear
  * springs stay stable and a run is repeatable: the same inputs give the same flight,
@@ -81,6 +94,13 @@ class FlightSim(val spec: AircraftSpec) {
         const val RUNWAY_LENGTH_M = 3000.0
         const val RUNWAY_WIDTH_M = 45.0
         private const val G = Atmosphere.G0
+        /** Seconds for the gear to go fully up or down, flaps fully out, speed brake fully open. */
+        const val GEAR_TRAVEL_S = 4.5
+        const val FLAP_TRAVEL_S = 3.0
+        const val SPEED_BRAKE_TRAVEL_S = 1.5
+        /** Flaps blow back as calibrated airspeed rises through this range (m/s; 230-300 kt). */
+        private const val FLAP_LIMIT_START = 118.0
+        private const val FLAP_LIMIT_END = 155.0
     }
 
     var position = Vec3.ZERO; private set
@@ -88,7 +108,12 @@ class FlightSim(val spec: AircraftSpec) {
     var attitude = Quat.IDENTITY; private set
     var omega = Vec3.ZERO; private set
     var fuelKg = spec.fuelCapacityKg; private set
+    /** The gear handle; [gearPosition] follows it over [GEAR_TRAVEL_S]. */
     var gearDown = true; private set
+    var gearPosition = 1.0; private set
+    var flapPosition = 0.0; private set
+    var speedBrakePosition = 0.0; private set
+    private val strut = DoubleArray(spec.gear.size)
     var crashed = false; private set
     var crashReason = ""; private set
     var time = 0.0; private set
@@ -115,6 +140,9 @@ class FlightSim(val spec: AircraftSpec) {
 
     val massKg get() = spec.emptyMassKg + fuelKg
     val altitudeM get() = GROUND_Z - position.z
+    /** Ground height under a world point (NED). */
+    private fun groundZ(p: Vec3) = GROUND_Z - Terrain.height(p.y, p.x)
+    private val gearLocked get() = gearPosition > 0.98
 
     fun setInput(i: PilotInput) {
         pendingInput = i
@@ -134,6 +162,9 @@ class FlightSim(val spec: AircraftSpec) {
         pitchIntegrator = 0.0
         fuelKg = spec.fuelCapacityKg
         lastSurfaces = Surfaces(0.0, 0.0, 0.0)
+        flapPosition = start.flaps
+        speedBrakePosition = 0.0
+        strut.fill(0.0)
         when (start) {
             StartPoint.RUNWAY -> {
                 // Wheels just touching; the struts settle in the first second.
@@ -144,15 +175,16 @@ class FlightSim(val spec: AircraftSpec) {
                 gearDown = true
                 engineDry = 0.0; engineWet = 0.0
                 wasAirborne = false
-                pendingInput = PilotInput(throttle = start.throttle, brakes = start.brakes)
+                pendingInput = PilotInput(throttle = start.throttle, brakes = start.brakes, flaps = start.flaps)
             }
-            StartPoint.AIR_LOW -> airStart(3048.0, 220.0, start.throttle)
-            StartPoint.HIGH_FAST -> airStart(13716.0, 1.5 * Atmosphere.at(13716.0).speedOfSound, start.throttle)
+            StartPoint.AIR_LOW -> airStart(3048.0, 220.0, start.throttle, start.flaps)
+            StartPoint.HIGH_FAST -> airStart(13716.0, 1.5 * Atmosphere.at(13716.0).speedOfSound, start.throttle, start.flaps)
             StartPoint.APPROACH -> {
                 // 3-degree glide path to the runway threshold, 9 km out.
-                airStart(470.0, 85.0, start.throttle, northM = -9000.0, gear = true, pitchDeg = 5.0, gammaDeg = -3.0)
+                airStart(470.0, 85.0, start.throttle, start.flaps, northM = -9000.0, gear = true, pitchDeg = 5.0, gammaDeg = -3.0)
             }
         }
+        gearPosition = if (gearDown) 1.0 else 0.0
         input = pendingInput
         wheelsLoaded = false
     }
@@ -161,6 +193,7 @@ class FlightSim(val spec: AircraftSpec) {
         altM: Double,
         speedMs: Double,
         throttle: Double,
+        flaps: Double,
         northM: Double = 0.0,
         gear: Boolean = false,
         pitchDeg: Double = 2.0,
@@ -175,7 +208,17 @@ class FlightSim(val spec: AircraftSpec) {
         engineDry = dry
         engineWet = 0.0
         wasAirborne = true
+        pendingInput = PilotInput(throttle = throttle, flaps = flaps)
+    }
+
+    /** Puts the aircraft somewhere in flight, gear up, engines at [throttle]. For tests. */
+    fun place(position: Vec3, velocity: Vec3, attitude: Quat, throttle: Double) {
+        reset(StartPoint.AIR_LOW)
+        this.position = position
+        this.velocity = velocity
+        this.attitude = attitude
         pendingInput = PilotInput(throttle = throttle)
+        input = pendingInput
     }
 
     /** Advances the simulation by [seconds] of real time in fixed steps. */
@@ -197,9 +240,10 @@ class FlightSim(val spec: AircraftSpec) {
 
         val atm = Atmosphere.at(altitudeM)
         val airVelBody = attitude.inverseRotate(velocity)
+        actuators(dt, airVelBody.length() / atm.speedOfSound, atm)
         val surfaces = flightControls(airVelBody, atm)
         lastSurfaces = surfaces
-        val aero = Aero.compute(spec, airVelBody, omega, atm, surfaces, gearDown, input.speedBrake)
+        val aero = Aero.compute(spec, airVelBody, omega, atm, surfaces, gearPosition, speedBrakePosition, flapPosition)
         lastAero = aero
 
         val thrust = engine(dt, atm, aero.mach)
@@ -236,6 +280,18 @@ class FlightSim(val spec: AircraftSpec) {
         if (!position.isFinite() || !velocity.isFinite() || !omega.isFinite()) {
             crash("Simulation fault")
         }
+    }
+
+    /** Gear, flaps and speed brake move at their own pace towards where the pilot put them. */
+    private fun actuators(dt: Double, mach: Double, atm: Atmosphere.State) {
+        fun approach(from: Double, to: Double, rate: Double) =
+            if (to > from) min(to, from + rate) else max(to, from - rate)
+        gearPosition = approach(gearPosition, if (gearDown) 1.0 else 0.0, dt / GEAR_TRAVEL_S)
+        // Flaps blow back at high speed, as real flap systems do, instead of breaking.
+        val cas = Atmosphere.calibratedAirspeed(mach, atm.pressure)
+        val flapTarget = input.flaps.coerceIn(0.0, 1.0) * (1 - smoothstep(FLAP_LIMIT_START, FLAP_LIMIT_END, cas))
+        flapPosition = approach(flapPosition, flapTarget, dt / FLAP_TRAVEL_S)
+        speedBrakePosition = approach(speedBrakePosition, if (input.speedBrake) 1.0 else 0.0, dt / SPEED_BRAKE_TRAVEL_S)
     }
 
     /**
@@ -318,12 +374,19 @@ class FlightSim(val spec: AircraftSpec) {
         var moment = Vec3.ZERO
         var loaded = false
         val speed = Vec3(velocity.x, velocity.y, 0.0).length()
+        strut.fill(0.0)
+        // Nothing on the airframe reaches 30 m from the centre of gravity.
+        if (altitudeM > Terrain.MAX_HEIGHT_M + 30.0) {
+            wheelsLoaded = false
+            return Pair(force, moment)
+        }
 
-        if (gearDown) {
-            for (leg in spec.gear) {
+        if (gearLocked) {
+            for ((i, leg) in spec.gear.withIndex()) {
                 val p = position + attitude.rotate(leg.position)
-                val depth = p.z - GROUND_Z
+                val depth = p.z - groundZ(p)
                 if (depth <= 0) continue
+                strut[i] = min(depth, leg.strokeM)
                 if (depth > leg.strokeM * 1.6) {
                     crash("Landing gear collapsed")
                     return Pair(Vec3.ZERO, Vec3.ZERO)
@@ -355,11 +418,17 @@ class FlightSim(val spec: AircraftSpec) {
 
         for (point in spec.structurePoints) {
             val p = position + attitude.rotate(point)
-            val depth = p.z - GROUND_Z
+            val depth = p.z - groundZ(p)
             if (depth <= 0) continue
             val pointVel = velocity + attitude.rotate(omega cross point)
-            if (pointVel.z > 4.0 || depth > 0.4 || (speed > 30 && !gearDown && pointVel.z > 2.5)) {
-                crash(if (gearDown) "Hit the ground" else "Hit the ground, gear up")
+            if (pointVel.z > 4.0 || depth > 0.4 || (speed > 30 && !gearLocked && pointVel.z > 2.5)) {
+                crash(
+                    when {
+                        gearLocked -> "Hit the ground"
+                        gearPosition > 0.02 -> "Hit the ground, gear not locked down"
+                        else -> "Hit the ground, gear up"
+                    },
+                )
                 return Pair(Vec3.ZERO, Vec3.ZERO)
             }
             // A gentle scrape (tail strike, belly slide) is survivable: stiff spring and friction.
@@ -391,13 +460,15 @@ class FlightSim(val spec: AircraftSpec) {
         val alpha = aero?.alpha ?: 0.0
         var heading = attitude.yaw().deg()
         if (heading < 0) heading += 360.0
-        val stallAngle = Aero.stallAngle(spec, mach)
+        val stallAngle = Aero.stallAngle(spec, mach) - 2.0.rad() * flapPosition
+        val groundHeight = Terrain.height(position.y, position.x)
         return Telemetry(
             position = position,
             attitude = attitude,
             velocity = velocity,
             altitudeFt = altitudeM * 3.28084,
-            heightAboveGroundM = altitudeM,
+            heightAboveGroundM = altitudeM - groundHeight,
+            groundHeightM = groundHeight,
             calibratedKt = Atmosphere.calibratedAirspeed(mach, atm.pressure) * 1.943844,
             trueKt = tas * 1.943844,
             groundKt = Vec3(velocity.x, velocity.y, 0.0).length() * 1.943844,
@@ -415,11 +486,16 @@ class FlightSim(val spec: AircraftSpec) {
             fuelKg = fuelKg,
             fuelCapacityKg = spec.fuelCapacityKg,
             gearDown = gearDown,
+            gearPosition = gearPosition,
+            flapPosition = flapPosition,
+            speedBrakePosition = speedBrakePosition,
+            strutCompressionM = strut.toList(),
             onGround = wheelsLoaded,
             brakes = input.brakes,
             speedBrake = input.speedBrake,
             elevatorRad = lastSurfaces.elevator,
             aileronRad = lastSurfaces.aileron,
+            rudderRad = lastSurfaces.rudder,
             stall = stall,
             stallWarning = !wheelsLoaded && tas > 20 && (abs(alpha) > stallAngle - 3.0.rad() || stall > 0.05),
             crashed = crashed,

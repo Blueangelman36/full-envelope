@@ -83,6 +83,30 @@ object Gl {
         }
     }
 
+    /** Like [Mesh], but with an index buffer, so shared vertices run the vertex shader once (terrain). */
+    class IndexedMesh(data: FloatArray, layout: IntArray, indices: ShortArray) {
+        private val vao: Int
+        private val count = indices.size
+
+        init {
+            vao = vertexArray(layout, data.size * 4, floatBuffer(data), GLES30.GL_STATIC_DRAW).first
+            GLES30.glBindVertexArray(vao)
+            val ids = IntArray(1)
+            GLES30.glGenBuffers(1, ids, 0)
+            GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, ids[0])
+            val buf = ByteBuffer.allocateDirect(indices.size * 2).order(ByteOrder.nativeOrder()).asShortBuffer()
+            buf.put(indices).position(0)
+            GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, indices.size * 2, buf, GLES30.GL_STATIC_DRAW)
+            GLES30.glBindVertexArray(0)
+        }
+
+        fun draw() {
+            if (count == 0) return
+            GLES30.glBindVertexArray(vao)
+            GLES30.glDrawElements(GLES30.GL_TRIANGLES, count, GLES30.GL_UNSIGNED_SHORT, 0)
+        }
+    }
+
     /** Like [Mesh], but refilled every frame (trails). Holds at most [maxFloats] floats. */
     class DynamicMesh(private val maxFloats: Int, private val layout: IntArray) {
         private val vao: Int

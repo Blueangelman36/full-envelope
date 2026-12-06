@@ -8,13 +8,21 @@ import jetsim.app.Command
 import jetsim.app.FlightSession
 import jetsim.physics.Quat
 import jetsim.physics.Telemetry
+import jetsim.physics.Terrain
 import jetsim.physics.Vec3
+import jetsim.physics.smoothstep
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
+import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.floor
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.pow
+import kotlin.math.round
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * Steps the flight model and draws the world, once per display frame, on the GL thread.
@@ -24,38 +32,51 @@ import kotlin.math.pow
  * Coordinates: the simulation's NED frame (x north, y east, z down) maps to GL as
  * x = east, y = up, z = south.
  *
- * Draw order: sky, ground, airfield and shadow (flat, no depth); solid objects (depth);
- * then the see-through things back to front as best we can: clouds, trails, flame.
+ * Draw order: sky; terrain (nested grids, finest first, the stencil buffer keeping each
+ * coarser grid out of where a finer one drew); airfield; the aircraft's shadow; solid
+ * objects; then the see-through things: clouds, trails, canopy, flame.
  */
 class SceneRenderer : GLSurfaceView.Renderer {
     companion object {
         const val FOV_Y_DEG = 50f
-        private const val GROUND_RADIUS = 400000.0
         private const val PATTERN_PERIOD = 48000.0   // multiple of every ground pattern size
-        private val SUN = floatArrayOf(-0.35f, 0.75f, -0.55f).let { v ->
-            val l = kotlin.math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+        /** Towards the sun, GL axes: high in the south-west, so a jet taking off north is lit from behind. */
+        private val SUN = floatArrayOf(-0.42f, 0.72f, 0.55f).let { v ->
+            val l = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
             floatArrayOf(v[0] / l, v[1] / l, v[2] / l)
         }
         private const val TRAIL_FLOATS = 60000
+        private const val FOG_DENSITY = 3.5e-5f
+        private const val EARTH_RADIUS = 6371000.0
+
+        // Terrain grids: each a square of 2N cells a side, spacing doubling from level to level.
+        private const val GRID_N = 32
+        private const val GRID_HOLE = 14
+        private const val GRID_S0 = 8.0
+        private const val GRID_LEVELS = 12
+
+        /** Default chase camera: 30.8 m from the jet, 13 degrees above its tail. */
+        private const val CHASE_DISTANCE = 30.8
+        private const val CHASE_ELEVATION_DEG = 13.1
     }
 
     private var skyProgram = 0
-    private var groundProgram = 0
+    private var terrainProgram = 0
     private var flatProgram = 0
     private var litProgram = 0
+    private var shadowProgram = 0
     private var cloudProgram = 0
     private var trailProgram = 0
     private lateinit var skyMesh: Gl.Mesh
-    private lateinit var groundMesh: Gl.Mesh
+    private lateinit var terrainFull: Gl.IndexedMesh
+    private lateinit var terrainRing: Gl.IndexedMesh
     private lateinit var airfieldMesh: Gl.Mesh
-    private lateinit var shadowMesh: Gl.Mesh
-    private lateinit var fighterMesh: Gl.Mesh
-    private lateinit var stabMeshes: List<Gl.Mesh>
-    private lateinit var gearMesh: Gl.Mesh
     private lateinit var flameMesh: Gl.Mesh
     private lateinit var sceneryMesh: Gl.Mesh
     private lateinit var cloudMesh: Gl.Mesh
     private lateinit var trailMesh: Gl.DynamicMesh
+    private lateinit var parts: List<Pair<Part, Gl.Mesh>>
+    private var stencil = false
 
     private val trails = Trails()
     private val trailData = FloatArray(TRAIL_FLOATS)
@@ -73,28 +94,40 @@ class SceneRenderer : GLSurfaceView.Renderer {
     private var height = 1
     private var lastNanos = 0L
     private var chaseAttitude = Quat.IDENTITY
+    private var flybyEye: Vec3? = null
+
+    // Per-frame atmosphere, shared by every shader that fogs.
+    private val horizon = FloatArray(3)
+    private val zenith = FloatArray(3)
+    private val sunGlow = FloatArray(3)
+    private val ground = floatArrayOf(0.20f, 0.26f, 0.15f)
+    private var dip = 0f
+    private var camY = 0f
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         skyProgram = Gl.program(Shaders.SKY_VS, Shaders.SKY_FS)
-        groundProgram = Gl.program(Shaders.GROUND_VS, Shaders.GROUND_FS)
+        terrainProgram = Gl.program(Shaders.TERRAIN_VS, Shaders.TERRAIN_FS)
         flatProgram = Gl.program(Shaders.FLAT_VS, Shaders.FLAT_FS)
         litProgram = Gl.program(Shaders.LIT_VS, Shaders.LIT_FS)
+        shadowProgram = Gl.program(Shaders.SHADOW_VS, Shaders.SHADOW_FS)
         cloudProgram = Gl.program(Shaders.CLOUD_VS, Shaders.CLOUD_FS)
         trailProgram = Gl.program(Shaders.TRAIL_VS, Shaders.TRAIL_FS)
 
         val lit = intArrayOf(3, 3, 4)
         skyMesh = Gl.Mesh(floatArrayOf(-1f, -1f, 3f, -1f, -1f, 3f), intArrayOf(2))
-        groundMesh = Gl.Mesh(groundGrid(), intArrayOf(2))
+        val grid = Meshes.terrainGrid(GRID_N)
+        terrainFull = Gl.IndexedMesh(grid, intArrayOf(2), Meshes.terrainIndices(GRID_N, 0))
+        terrainRing = Gl.IndexedMesh(grid, intArrayOf(2), Meshes.terrainIndices(GRID_N, GRID_HOLE))
         airfieldMesh = Gl.Mesh(Meshes.airfield(), intArrayOf(3, 2, 1))
-        shadowMesh = Gl.Mesh(Meshes.shadow(), intArrayOf(3, 2, 1))
-        fighterMesh = Gl.Mesh(Meshes.fighter(), lit)
-        stabMeshes = listOf(Gl.Mesh(Meshes.stab(-1.0), lit), Gl.Mesh(Meshes.stab(1.0), lit))
-        gearMesh = Gl.Mesh(Meshes.gear(FlightSession.sim.spec), lit)
         flameMesh = Gl.Mesh(Meshes.flame(), lit)
         sceneryMesh = Gl.Mesh(Meshes.scenery(), lit)
         cloudMesh = Gl.Mesh(Meshes.cloudTile(), intArrayOf(3, 2, 2))
         trailMesh = Gl.DynamicMesh(TRAIL_FLOATS, intArrayOf(3, 2))
+        parts = Meshes.fighterParts(FlightSession.sim.spec).map { it to Gl.Mesh(it.mesh, lit) }
 
+        val bits = IntArray(1)
+        GLES30.glGetIntegerv(GLES30.GL_STENCIL_BITS, bits, 0)
+        stencil = bits[0] >= 8
         GLES30.glDisable(GLES30.GL_CULL_FACE)
         lastNanos = 0L
     }
@@ -116,6 +149,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
                 is Command.Reset -> {
                     sim.reset(c.start)
                     chaseAttitude = sim.attitude
+                    flybyEye = null
                     trails.clear()
                     FlightSession.resetCount++
                 }
@@ -131,173 +165,232 @@ class SceneRenderer : GLSurfaceView.Renderer {
         draw(t, dt)
     }
 
-    private fun draw(t: Telemetry, dt: Double) {
-        val spec = FlightSession.sim.spec
-        val cameraView = FlightSession.view
+    private class Camera(val eye: Vec3, val forward: Vec3, val up: Vec3, val fovDeg: Float, val near: Float)
 
-        // Camera
+    private fun camera(t: Telemetry, dt: Double): Camera {
+        val spec = FlightSession.sim.spec
+        val v = FlightSession.view
+        val adj = FlightSession.adjust(v)
         chaseAttitude = chaseAttitude.nlerp(t.attitude, 1 - exp(-dt / 0.25))
-        val eye: Vec3
-        val forward: Vec3
-        val up: Vec3
-        when (cameraView) {
-            CameraView.CHASE -> {
-                eye = t.position + chaseAttitude.rotate(Vec3(-30.0, 0.0, -7.0))
-                forward = chaseAttitude.rotate(Vec3(1.0, 0.0, 0.12)).normalized()
-                up = chaseAttitude.rotate(Vec3(0.0, 0.0, -1.0))
+        return when (v) {
+            CameraView.CHASE, CameraView.LOCKED -> {
+                // Orbit round the aircraft in its own frame (smoothed for chase, rigid for locked).
+                val frame = if (v == CameraView.CHASE) chaseAttitude else t.attitude
+                val dist = CHASE_DISTANCE * adj.zoom
+                val yaw = Math.toRadians(adj.yawDeg)
+                val el = Math.toRadians((CHASE_ELEVATION_DEG + adj.pitchDeg).coerceIn(-75.0, 80.0))
+                val offset = Vec3(-cos(el) * cos(yaw), cos(el) * sin(yaw), -sin(el)) * dist
+                val eye = t.position + frame.rotate(offset)
+                // Aim a little above the jet, so it sits below the HUD's centre.
+                val target = t.position + frame.rotate(Vec3(0.0, 0.0, -0.11 * dist))
+                Camera(eye, (target - eye).normalized(), frame.rotate(Vec3(0.0, 0.0, -1.0)), FOV_Y_DEG, (0.03 * dist).toFloat().coerceIn(0.3f, 2f))
             }
             CameraView.COCKPIT -> {
-                eye = t.position + t.attitude.rotate(spec.cockpit)
-                forward = t.attitude.rotate(Vec3.X)
-                up = t.attitude.rotate(Vec3(0.0, 0.0, -1.0))
+                val yaw = Math.toRadians(adj.yawDeg)
+                val pitch = Math.toRadians(adj.pitchDeg)
+                val dir = Vec3(cos(pitch) * cos(yaw), cos(pitch) * sin(yaw), -sin(pitch))
+                val up = Vec3(sin(pitch) * cos(yaw), sin(pitch) * sin(yaw), -cos(pitch))
+                Camera(t.position + t.attitude.rotate(spec.cockpit), t.attitude.rotate(dir), t.attitude.rotate(up), FOV_Y_DEG, 0.15f)
+            }
+            CameraView.FLYBY -> {
+                val speed = t.velocity.length()
+                var eye = flybyEye
+                val away = eye == null || (eye - t.position).length() > 2.5 * max(speed * 4.0, 150.0) ||
+                    (((eye - t.position) dot t.velocity) < 0 && (eye - t.position).length() > max(speed * 3.0, 200.0))
+                if (eye == null || away) {
+                    // Somewhere ahead on the flight path, off to one side and a little above.
+                    val heading = if (speed > 5) t.velocity.normalized() else t.attitude.rotate(Vec3.X)
+                    val side = (heading cross Vec3.Z).let { if (it.length() < 0.1) Vec3.Y else it.normalized() }
+                    val ahead = max(speed * 4.0, 150.0).coerceAtMost(2500.0)
+                    eye = t.position + heading * ahead + side * (25.0 * adj.zoom + 10.0) + Vec3(0.0, 0.0, -8.0)
+                    flybyEye = eye
+                }
+                val toPlane = t.position - eye
+                Camera(eye, if (toPlane.length() > 1) toPlane.normalized() else Vec3.X, Vec3(0.0, 0.0, -1.0), (zoomFor(toPlane.length(), 120.0) * adj.zoom.toFloat()).coerceIn(1f, 70f), 1f)
             }
             CameraView.TOWER -> {
-                eye = Vec3(1400.0, 130.0, -36.0)
+                val eye = Vec3(1400.0, 130.0, -36.0)
                 val toPlane = t.position - eye
-                forward = if (toPlane.length() > 1) toPlane.normalized() else Vec3.X
-                up = Vec3(0.0, 0.0, -1.0)
+                Camera(eye, if (toPlane.length() > 1) toPlane.normalized() else Vec3.X, Vec3(0.0, 0.0, -1.0), (zoomFor(toPlane.length(), 300.0) * adj.zoom.toFloat()).coerceIn(1f, 70f), 1f)
             }
         }
-        // Never look from underground.
-        val eyeSafe = if (eye.z > -1.0) Vec3(eye.x, eye.y, -1.0) else eye
-        val altitude = -eyeSafe.z
+    }
 
-        val near = if (cameraView == CameraView.COCKPIT) 0.3f else 1.0f
-        val fov = if (cameraView == CameraView.TOWER) zoomForTower(t.position - eyeSafe) else FOV_Y_DEG
-        Matrix.perspectiveM(proj, 0, fov, width.toFloat() / height, near, 600000f)
-        val f = toGl(forward)
-        val u = toGl(up)
+    /** Narrows a fixed camera's view as the aircraft gets further away, like a zoom lens. */
+    private fun zoomFor(distance: Double, wideUntil: Double): Float =
+        (FOV_Y_DEG * (wideUntil / max(distance, wideUntil)).pow(0.8)).toFloat().coerceIn(1.5f, FOV_Y_DEG)
+
+    private fun setAtmosphere(altitude: Double) {
+        val h = altitude / 1000.0
+        val t1 = (h / 15.0).coerceIn(0.0, 1.0)
+        val t2 = ((h - 15.0) / 20.0).coerceIn(0.0, 1.0)
+        fun mix3(out: FloatArray, a: DoubleArray, b: DoubleArray, c: DoubleArray) {
+            for (i in 0..2) {
+                val ab = a[i] + (b[i] - a[i]) * t1
+                out[i] = (ab + (c[i] - ab) * t2).toFloat()
+            }
+        }
+        mix3(zenith, doubleArrayOf(0.20, 0.40, 0.78), doubleArrayOf(0.07, 0.15, 0.42), doubleArrayOf(0.01, 0.02, 0.08))
+        mix3(horizon, doubleArrayOf(0.70, 0.79, 0.90), doubleArrayOf(0.58, 0.69, 0.86), doubleArrayOf(0.40, 0.54, 0.80))
+        for (i in 0..2) sunGlow[i] = (doubleArrayOf(0.42, 0.33, 0.18)[i] * (1 - 0.5 * t1)).toFloat()
+        // How far the horizon sits below level, from the Earth's curvature.
+        dip = sin(sqrt(2 * max(altitude, 0.0) / EARTH_RADIUS)).toFloat()
+        camY = altitude.toFloat()
+    }
+
+    private fun atmosphere(program: Int) {
+        GLES30.glUniform3fv(loc(program, "uSunDir"), 1, SUN, 0)
+        GLES30.glUniform3fv(loc(program, "uHorizon"), 1, horizon, 0)
+        GLES30.glUniform3fv(loc(program, "uZenith"), 1, zenith, 0)
+        GLES30.glUniform3fv(loc(program, "uSunGlow"), 1, sunGlow, 0)
+        GLES30.glUniform1f(loc(program, "uDip"), dip)
+        GLES30.glUniform1f(loc(program, "uCamY"), camY)
+        GLES30.glUniform1f(loc(program, "uFogDensity"), FOG_DENSITY)
+    }
+
+    private fun draw(t: Telemetry, dt: Double) {
+        val cameraView = FlightSession.view
+        val cam = camera(t, dt)
+
+        // Never look from underground.
+        val groundUnderEye = Terrain.height(cam.eye.y, cam.eye.x)
+        val eye = if (-cam.eye.z < groundUnderEye + 1.5) Vec3(cam.eye.x, cam.eye.y, -(groundUnderEye + 1.5)) else cam.eye
+        val altitude = -eye.z
+        setAtmosphere(altitude)
+
+        Matrix.perspectiveM(proj, 0, cam.fovDeg, width.toFloat() / height, cam.near, 600000f)
+        val f = toGl(cam.forward)
+        val u = toGl(cam.up)
         Matrix.setLookAtM(view, 0, 0f, 0f, 0f, f[0], f[1], f[2], u[0], u[1], u[2])
         Matrix.multiplyMM(viewProj, 0, proj, 0, view, 0)
         Matrix.invertM(invViewProj, 0, viewProj, 0)
 
-        val high = (altitude / 30000.0).coerceIn(0.0, 1.0)
-        fun mix(a: Double, b: Double) = (a + (b - a) * high).toFloat()
-        val fogColor = floatArrayOf(mix(0.74, 0.42), mix(0.83, 0.58), mix(0.93, 0.82))
-        val skyColor = floatArrayOf(mix(0.42, 0.10), mix(0.58, 0.16), mix(0.86, 0.34))
-        val fogDensity = (7.5e-5 / (1 + altitude / 3000.0)).toFloat()
+        GLES30.glClearColor(horizon[0], horizon[1], horizon[2], 1f)
+        GLES30.glClearStencil(0)
+        GLES30.glStencilMask(0xff)
+        GLES30.glDepthMask(true)
+        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT or GLES30.GL_STENCIL_BUFFER_BIT)
 
-        GLES30.glClearColor(fogColor[0], fogColor[1], fogColor[2], 1f)
-        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
-
-        // 1. Sky, ground, airfield and shadow: flat or infinitely far, so no depth needed.
+        // 1. Sky, at infinity.
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         GLES30.glDepthMask(false)
-
         GLES30.glUseProgram(skyProgram)
         GLES30.glUniformMatrix4fv(loc(skyProgram, "uInvViewProj"), 1, false, invViewProj, 0)
-        GLES30.glUniform3fv(loc(skyProgram, "uSunDir"), 1, SUN, 0)
-        GLES30.glUniform1f(loc(skyProgram, "uAltitude"), altitude.toFloat())
+        atmosphere(skyProgram)
         skyMesh.draw()
 
-        GLES30.glUseProgram(groundProgram)
-        GLES30.glUniformMatrix4fv(loc(groundProgram, "uViewProj"), 1, false, viewProj, 0)
-        GLES30.glUniform1f(loc(groundProgram, "uCamAlt"), altitude.toFloat())
-        GLES30.glUniform2f(
-            loc(groundProgram, "uOffset"),
-            floorMod(eyeSafe.y, PATTERN_PERIOD).toFloat(),
-            floorMod(-eyeSafe.x, PATTERN_PERIOD).toFloat(),
-        )
-        GLES30.glUniform3fv(loc(groundProgram, "uFogColor"), 1, fogColor, 0)
-        GLES30.glUniform1f(loc(groundProgram, "uFogDensity"), fogDensity)
-        groundMesh.draw()
+        // 2. Terrain.
+        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+        GLES30.glDepthFunc(GLES30.GL_LEQUAL)
+        GLES30.glDepthMask(true)
+        drawTerrain(eye, altitude - groundUnderEye)
 
+        // 3. Airfield, pulled just in front of the (flat, sea-level) ground it lies on.
+        GLES30.glDepthMask(false)
+        GLES30.glEnable(GLES30.GL_POLYGON_OFFSET_FILL)
+        GLES30.glPolygonOffset(-2f, -8f)
         GLES30.glUseProgram(flatProgram)
-        GLES30.glUniform3fv(loc(flatProgram, "uFogColor"), 1, fogColor, 0)
-        GLES30.glUniform1f(loc(flatProgram, "uFogDensity"), fogDensity)
-        GLES30.glUniform1i(loc(flatProgram, "uMode"), 0)
-        worldModel(Vec3.ZERO - eyeSafe, Quat.IDENTITY)
+        atmosphere(flatProgram)
+        worldModel(Vec3.ZERO - eye, Quat.IDENTITY)
         setMatrices(flatProgram)
         airfieldMesh.draw()
 
+        // 4. The aircraft's shadow on the ground below it.
+        val rel = t.position - eye
         val agl = t.heightAboveGroundM
-        if (agl < 400 && !t.crashed) {
+        if (agl < 300 && !t.crashed) {
             GLES30.glEnable(GLES30.GL_BLEND)
             GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
-            GLES30.glUniform1i(loc(flatProgram, "uMode"), 1)
-            GLES30.glUniform1f(loc(flatProgram, "uAlpha"), (0.5 * (1 - agl / 400)).toFloat())
-            val heading = Quat.fromEuler(0.0, 0.0, Math.toRadians(t.headingDeg))
-            worldModel(Vec3(t.position.x, t.position.y, -0.05) - eyeSafe, heading)
-            setMatrices(flatProgram)
-            shadowMesh.draw()
+            if (stencil) {
+                GLES30.glEnable(GLES30.GL_STENCIL_TEST)
+                GLES30.glStencilMask(0x80)
+                GLES30.glStencilFunc(GLES30.GL_NOTEQUAL, 0x80, 0x80)
+                GLES30.glStencilOp(GLES30.GL_KEEP, GLES30.GL_KEEP, GLES30.GL_REPLACE)
+            }
+            GLES30.glUseProgram(shadowProgram)
+            GLES30.glUniformMatrix4fv(loc(shadowProgram, "uViewProj"), 1, false, viewProj, 0)
+            GLES30.glUniform3fv(loc(shadowProgram, "uSunDir"), 1, SUN, 0)
+            GLES30.glUniform1f(loc(shadowProgram, "uPlaneY"), (t.groundHeightM - altitude).toFloat())
+            GLES30.glUniform1f(loc(shadowProgram, "uAlpha"), (0.5 * (1 - agl / 300)).toFloat())
+            drawParts(shadowProgram, t, rel) { it != PartKind.STROBES && it != PartKind.NOZZLE_GLOW && it != PartKind.COCKPIT }
+            GLES30.glDisable(GLES30.GL_STENCIL_TEST)
             GLES30.glDisable(GLES30.GL_BLEND)
         }
+        GLES30.glDisable(GLES30.GL_POLYGON_OFFSET_FILL)
 
-        // 2. Solid objects, depth-tested.
-        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+        // 5. Solid objects.
         GLES30.glDepthMask(true)
         GLES30.glUseProgram(litProgram)
-        GLES30.glUniform3fv(loc(litProgram, "uSunDir"), 1, SUN, 0)
-        GLES30.glUniform3fv(loc(litProgram, "uSkyColor"), 1, skyColor, 0)
-        GLES30.glUniform3fv(loc(litProgram, "uFogColor"), 1, fogColor, 0)
-        GLES30.glUniform1f(loc(litProgram, "uFogDensity"), fogDensity)
+        atmosphere(litProgram)
+        GLES30.glUniform3fv(loc(litProgram, "uGround"), 1, ground, 0)
         GLES30.glUniform1i(loc(litProgram, "uUnlit"), 0)
+        GLES30.glUniform1i(loc(litProgram, "uDetail"), 0)
         GLES30.glUniform1f(loc(litProgram, "uAlpha"), 1f)
-
-        worldModel(Vec3.ZERO - eyeSafe, Quat.IDENTITY)
+        worldModel(Vec3.ZERO - eye, Quat.IDENTITY)
         setMatrices(litProgram)
         sceneryMesh.draw()
 
-        val rel = t.position - eyeSafe
-        val showAircraft = cameraView != CameraView.COCKPIT
-        if (showAircraft) {
-            worldModel(rel, t.attitude)
-            setMatrices(litProgram)
-            fighterMesh.draw()
-            if (t.gearDown) gearMesh.draw()
-            // All-moving tailplanes: together for pitch, split for roll.
-            for ((i, side) in listOf(-1.0, 1.0).withIndex()) {
-                val angle = t.elevatorRad - side * 0.5 * t.aileronRad
-                val p = Meshes.stabPivot(side)
-                Matrix.setIdentityM(local, 0)
-                Matrix.translateM(local, 0, p.x.toFloat(), p.y.toFloat(), p.z.toFloat())
-                Matrix.rotateM(local, 0, Math.toDegrees(angle).toFloat(), 0f, 1f, 0f)
-                Matrix.translateM(local, 0, -p.x.toFloat(), -p.y.toFloat(), -p.z.toFloat())
-                worldModel(rel, t.attitude)
-                Matrix.multiplyMM(scratch, 0, model, 0, local, 0)
-                System.arraycopy(scratch, 0, model, 0, 16)
-                setMatrices(litProgram)
-                stabMeshes[i].draw()
+        val inCockpit = cameraView == CameraView.COCKPIT
+        val strobeOn = (t.timeS % 1.3).let { it < 0.06 || (it > 0.16 && it < 0.22) } && !t.crashed
+        GLES30.glUniform1i(loc(litProgram, "uDetail"), 1)
+        drawParts(litProgram, t, rel) { k ->
+            when (k) {
+                PartKind.CANOPY, PartKind.NOZZLE_GLOW -> false
+                PartKind.PILOT -> !inCockpit
+                PartKind.COCKPIT -> inCockpit
+                PartKind.STROBES -> strobeOn
+                else -> true
             }
         }
+        GLES30.glUniform1i(loc(litProgram, "uDetail"), 0)
 
-        // 3. See-through things: no depth writes, so they don't hide each other.
+        // 6. See-through things: no depth writes, so they don't hide each other.
         GLES30.glDepthMask(false)
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
 
         GLES30.glUseProgram(cloudProgram)
+        atmosphere(cloudProgram)
         GLES30.glUniformMatrix4fv(loc(cloudProgram, "uView"), 1, false, view, 0)
         GLES30.glUniformMatrix4fv(loc(cloudProgram, "uProj"), 1, false, proj, 0)
-        GLES30.glUniform3fv(loc(cloudProgram, "uFogColor"), 1, fogColor, 0)
-        GLES30.glUniform1f(loc(cloudProgram, "uFogDensity"), fogDensity)
+        val sunView = FloatArray(4)
+        Matrix.multiplyMV(sunView, 0, view, 0, floatArrayOf(SUN[0], SUN[1], SUN[2], 0f), 0)
+        GLES30.glUniform3f(loc(cloudProgram, "uSunView"), sunView[0], sunView[1], sunView[2])
         val tile = Meshes.CLOUD_TILE_M
-        val tx = floor(eyeSafe.x / tile)
-        val ty = floor(eyeSafe.y / tile)
+        val tx = floor(eye.x / tile)
+        val ty = floor(eye.y / tile)
         val reach = if (altitude > 5000) 2 else 1
         for (i in -reach..reach) for (j in -reach..reach) {
-            worldModel(Vec3((tx + i) * tile, (ty + j) * tile, 0.0) - eyeSafe, Quat.IDENTITY)
+            worldModel(Vec3((tx + i) * tile, (ty + j) * tile, 0.0) - eye, Quat.IDENTITY)
             GLES30.glUniformMatrix4fv(loc(cloudProgram, "uModel"), 1, false, model, 0)
             cloudMesh.draw()
         }
 
-        val trailFloats = trails.build(eyeSafe, t.timeS, trailData)
+        val trailFloats = trails.build(eye, t.timeS, trailData)
         if (trailFloats > 0) {
             trailMesh.update(trailData, trailFloats)
             GLES30.glUseProgram(trailProgram)
+            atmosphere(trailProgram)
             GLES30.glUniformMatrix4fv(loc(trailProgram, "uViewProj"), 1, false, viewProj, 0)
-            GLES30.glUniform3fv(loc(trailProgram, "uFogColor"), 1, fogColor, 0)
-            GLES30.glUniform1f(loc(trailProgram, "uFogDensity"), fogDensity)
             trailMesh.draw()
         }
 
-        if (showAircraft && t.afterburner > 0.05 && !t.crashed) {
+        if (!inCockpit) {
+            GLES30.glUseProgram(litProgram)
+            GLES30.glUniform1f(loc(litProgram, "uAlpha"), 1f)
+            drawParts(litProgram, t, rel) { it == PartKind.CANOPY }
+        }
+
+        if (t.afterburner > 0.05 && !t.crashed) {
+            val spec = FlightSession.sim.spec
             GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE)
             GLES30.glUseProgram(litProgram)
             GLES30.glUniform1i(loc(litProgram, "uUnlit"), 1)
+            GLES30.glUniform1f(loc(litProgram, "uAlpha"), t.afterburner.toFloat())
+            drawParts(litProgram, t, rel) { it == PartKind.NOZZLE_GLOW }
             GLES30.glUniform1f(loc(litProgram, "uAlpha"), (0.35 + 0.65 * t.afterburner).toFloat())
-            val flicker = 1.0 + 0.06 * kotlin.math.sin(t.timeS * 47.0)
-            for (n in spec.nozzles) {
+            val flicker = 1.0 + 0.06 * sin(t.timeS * 47.0)
+            if (!inCockpit) for (n in spec.nozzles) {
                 worldModel(rel + t.attitude.rotate(n + Vec3(-0.55, 0.0, 0.0)), t.attitude, ((2.0 + 5.0 * t.afterburner) * flicker).toFloat())
                 setMatrices(litProgram)
                 flameMesh.draw()
@@ -309,10 +402,82 @@ class SceneRenderer : GLSurfaceView.Renderer {
         GLES30.glDepthMask(true)
     }
 
-    /** Narrows the tower camera's view as the aircraft gets further away, like a zoom lens. */
-    private fun zoomForTower(toPlane: Vec3): Float {
-        val d = toPlane.length()
-        return (FOV_Y_DEG * (300.0 / max(d, 300.0)).pow(0.8)).toFloat().coerceAtLeast(2f)
+    /**
+     * The ground: [GRID_LEVELS] square grids centred on the camera, each snapped to its own
+     * spacing (so heights don't swim as the camera moves) and twice as coarse as the last.
+     * High up, the finest grids would be wasted, so they are skipped. With a stencil
+     * buffer, each grid draws only where no finer grid already has.
+     */
+    private fun drawTerrain(eye: Vec3, heightAboveGround: Double) {
+        val east = eye.y
+        val south = -eye.x
+        val first = if (heightAboveGround < GRID_N * GRID_S0) 0
+        else ceil(ln(heightAboveGround * 0.5 / (GRID_N * GRID_S0)) / ln(2.0)).toInt().coerceIn(0, GRID_LEVELS - 1)
+
+        GLES30.glUseProgram(terrainProgram)
+        atmosphere(terrainProgram)
+        GLES30.glUniformMatrix4fv(loc(terrainProgram, "uViewProj"), 1, false, viewProj, 0)
+        if (stencil) {
+            GLES30.glEnable(GLES30.GL_STENCIL_TEST)
+            GLES30.glStencilMask(0x7f)
+            GLES30.glStencilOp(GLES30.GL_KEEP, GLES30.GL_KEEP, GLES30.GL_REPLACE)
+        }
+        for (k in first until GRID_LEVELS) {
+            val s = GRID_S0 * (1 shl k)
+            val cx = round(east / (2 * s)) * 2 * s
+            val cz = round(south / (2 * s)) * 2 * s
+            GLES30.glUniform2f(loc(terrainProgram, "uCenterRel"), (cx - east).toFloat(), (cz - south).toFloat())
+            GLES30.glUniform2f(loc(terrainProgram, "uCenterWorld"), cx.toFloat(), (-cz).toFloat())
+            GLES30.glUniform2f(loc(terrainProgram, "uCenterWrap"), floorMod(cx, PATTERN_PERIOD).toFloat(), floorMod(cz, PATTERN_PERIOD).toFloat())
+            GLES30.glUniform1f(loc(terrainProgram, "uSpacing"), s.toFloat())
+            // Finer grids get higher stencil values; a grid draws where the value is not above its own.
+            if (stencil) GLES30.glStencilFunc(GLES30.GL_GEQUAL, 127 - k, 0x7f)
+            if (k == first) terrainFull.draw() else terrainRing.draw()
+        }
+        GLES30.glDisable(GLES30.GL_STENCIL_TEST)
+    }
+
+    /** Draws the aircraft's parts for which [include] is true, each moved to where it is now. */
+    private fun drawParts(program: Int, t: Telemetry, rel: Vec3, include: (PartKind) -> Boolean) {
+        for ((part, mesh) in parts) {
+            if (!include(part.kind)) continue
+            val angle = partAngle(part, t) ?: continue
+            worldModel(rel, t.attitude)
+            val p = part.pivot
+            val compression = if (part.leg >= 0) t.strutCompressionM.getOrElse(part.leg) { 0.0 } else 0.0
+            if (angle != 0.0 || compression != 0.0) {
+                Matrix.setIdentityM(local, 0)
+                Matrix.translateM(local, 0, p.x.toFloat(), p.y.toFloat(), p.z.toFloat())
+                Matrix.rotateM(local, 0, Math.toDegrees(angle).toFloat(), part.axis.x.toFloat(), part.axis.y.toFloat(), part.axis.z.toFloat())
+                Matrix.translateM(local, 0, -p.x.toFloat(), -p.y.toFloat(), (-p.z - compression).toFloat())
+                Matrix.multiplyMM(scratch, 0, model, 0, local, 0)
+                System.arraycopy(scratch, 0, model, 0, 16)
+            }
+            setMatrices(program)
+            mesh.draw()
+        }
+    }
+
+    /**
+     * How far a part is turned about its hinge, in radians, or null to leave it out.
+     * Signs: a positive turn about a +y hinge moves a trailing edge down; see Meshes.
+     */
+    private fun partAngle(part: Part, t: Telemetry): Double? {
+        val side = part.side
+        val gearRetract = 1 - smoothstep(0.2, 1.0, t.gearPosition)
+        val doors = (t.gearPosition * 5).coerceIn(0.0, 1.0)
+        return when (part.kind) {
+            PartKind.STAB -> t.elevatorRad - side * 0.5 * t.aileronRad
+            PartKind.FLAPERON -> Math.toRadians(30.0) * t.flapPosition - side * 0.6 * t.aileronRad
+            PartKind.AILERON -> -side * t.aileronRad
+            PartKind.LEADING_EDGE_FLAP -> -Math.toRadians((t.alphaDeg - 3.0).coerceIn(0.0, 20.0) + 12.0 * t.flapPosition)
+            PartKind.RUDDER -> -t.rudderRad
+            PartKind.SPEED_BRAKE -> -Math.toRadians(55.0) * t.speedBrakePosition
+            PartKind.NOSE_GEAR -> if (t.gearPosition < 0.01) null else Math.toRadians(95.0) * gearRetract
+            PartKind.MAIN_GEAR -> if (t.gearPosition < 0.01) null else side * Math.toRadians(90.0) * gearRetract
+            PartKind.NOSE_DOOR, PartKind.MAIN_DOOR -> -side * Math.toRadians(85.0) * doors
+            else -> 0.0
+        }
     }
 
     private fun floorMod(v: Double, m: Double) = v - floor(v / m) * m
@@ -341,25 +506,4 @@ class SceneRenderer : GLSurfaceView.Renderer {
     }
 
     private fun toGl(v: Vec3) = floatArrayOf(v.y.toFloat(), (-v.z).toFloat(), (-v.x).toFloat())
-
-    /**
-     * A square grid centred on the camera, dense near it and coarse far away
-     * (spacing grows with the cube of the distance), so the triangles under the
-     * aircraft are small enough for float precision.
-     */
-    private fun groundGrid(): FloatArray {
-        val n = 48
-        val coords = DoubleArray(2 * n + 1) { i ->
-            val t = (i - n).toDouble() / n
-            kotlin.math.sign(t) * kotlin.math.abs(t).pow(3.0) * GROUND_RADIUS
-        }
-        val out = FloatArray(2 * n * 2 * n * 12)
-        var k = 0
-        for (i in 0 until 2 * n) for (j in 0 until 2 * n) {
-            val x0 = coords[i].toFloat(); val x1 = coords[i + 1].toFloat()
-            val z0 = coords[j].toFloat(); val z1 = coords[j + 1].toFloat()
-            for (v in floatArrayOf(x0, z0, x1, z0, x1, z1, x0, z0, x1, z1, x0, z1)) out[k++] = v
-        }
-        return out
-    }
 }

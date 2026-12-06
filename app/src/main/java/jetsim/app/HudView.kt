@@ -35,7 +35,7 @@ class HudView(
     private val onExit: () -> Unit,
 ) : View(context) {
 
-    private enum class Action { GEAR, BRAKE, SPEEDBRAKE, VIEW, MENU }
+    private enum class Action { GEAR, FLAPS, BRAKE, SPEEDBRAKE, VIEW, MENU }
     private class Button(val action: Action, val rect: RectF)
     private class MenuItem(val label: String, val rect: RectF, val onTap: () -> Unit)
 
@@ -43,6 +43,7 @@ class HudView(
     private var throttle = 0.0
     private var brakes = true
     private var speedBrake = false
+    private var flaps = StartPoint.RUNWAY.flaps
     private var throttlePointer = -1
     private var stickPointer = -1
     private var stickOriginX = 0f
@@ -52,6 +53,22 @@ class HudView(
     private var touchStick = prefs.getBoolean("touchStick", false)
     private var invertPitch = prefs.getBoolean("invertPitch", false)
     private var crashMenuShown = false
+
+    // Camera gestures: one finger swings the camera round (or looks round, in the
+    // cockpit), two fingers pinch to zoom, a double tap puts it back.
+    private var camPointer = -1
+    private var camPointer2 = -1
+    private var camLastX = 0f
+    private var camLastY = 0f
+    private var camDownX = 0f
+    private var camDownY = 0f
+    private var camDownTime = 0L
+    private var pinchStartDistance = 1f
+    private var pinchStartZoom = 1.0
+    private var lastTapTime = 0L
+    private var lastTapX = 0f
+    private var lastTapY = 0f
+    private var hintUntil = 0L
 
     // Layout
     private var margin = 0f
@@ -80,6 +97,14 @@ class HudView(
 
     init {
         isFocusable = true
+        // Camera positions are kept between flights and app restarts, per view.
+        val saved = mutableMapOf<CameraView, CamAdjust>()
+        for (v in CameraView.entries) {
+            val parts = prefs.getString("cam.${v.name}", null)?.split(",")?.mapNotNull { it.toDoubleOrNull() }
+            if (parts != null && parts.size == 3) saved[v] = CamAdjust(parts[0], parts[1], parts[2])
+        }
+        FlightSession.camAdjust = saved
+        hintUntil = System.currentTimeMillis() + 6000
     }
 
     override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
@@ -110,7 +135,7 @@ class HudView(
         val bh = unit * 2.0f
         val gap = unit * 0.5f
         var y = h * 0.22f
-        for (a in listOf(Action.GEAR, Action.BRAKE, Action.SPEEDBRAKE, Action.VIEW)) {
+        for (a in listOf(Action.GEAR, Action.FLAPS, Action.BRAKE, Action.SPEEDBRAKE, Action.VIEW)) {
             buttons += Button(a, RectF(right - bw, y, right, y + bh))
             y += bh + gap
         }
@@ -121,6 +146,7 @@ class HudView(
         throttle = start.throttle
         brakes = start.brakes
         speedBrake = false
+        flaps = start.flaps
         tilt.calibrate()
         FlightSession.commands += Command.Reset(start)
         FlightSession.paused = false
@@ -134,15 +160,46 @@ class HudView(
         val i = e.actionIndex
         val id = e.getPointerId(i)
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> down(id, e.getX(i), e.getY(i))
-            MotionEvent.ACTION_MOVE -> for (p in 0 until e.pointerCount) move(e.getPointerId(p), e.getX(p), e.getY(p))
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> up(id)
-            MotionEvent.ACTION_CANCEL -> { throttlePointer = -1; stickPointer = -1; stickX = 0.0; stickY = 0.0 }
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> down(e, id, e.getX(i), e.getY(i))
+            MotionEvent.ACTION_MOVE -> {
+                for (p in 0 until e.pointerCount) move(e.getPointerId(p), e.getX(p), e.getY(p))
+                if (camPointer >= 0 && camPointer2 >= 0) pinch(e)
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> up(e, id)
+            MotionEvent.ACTION_CANCEL -> {
+                throttlePointer = -1; stickPointer = -1; stickX = 0.0; stickY = 0.0
+                camPointer = -1; camPointer2 = -1
+            }
         }
         return true
     }
 
-    private fun down(id: Int, x: Float, y: Float) {
+    private fun pointerDistance(e: MotionEvent, a: Int, b: Int): Float? {
+        val ia = e.findPointerIndex(a)
+        val ib = e.findPointerIndex(b)
+        if (ia < 0 || ib < 0) return null
+        return kotlin.math.hypot(e.getX(ia) - e.getX(ib), e.getY(ia) - e.getY(ib)).coerceAtLeast(1f)
+    }
+
+    private fun setAdjust(a: CamAdjust) {
+        val v = FlightSession.view
+        FlightSession.camAdjust = FlightSession.camAdjust + (v to a)
+    }
+
+    private fun saveAdjust() {
+        val v = FlightSession.view
+        val a = FlightSession.adjust(v)
+        prefs.edit().putString("cam.${v.name}", "${a.yawDeg},${a.pitchDeg},${a.zoom}").apply()
+    }
+
+    private fun pinch(e: MotionEvent) {
+        val d = pointerDistance(e, camPointer, camPointer2) ?: return
+        val a = FlightSession.adjust(FlightSession.view)
+        // Spreading the fingers brings the camera closer (or narrows the lens).
+        setAdjust(a.copy(zoom = (pinchStartZoom * pinchStartDistance / d).coerceIn(0.35, 4.0)))
+    }
+
+    private fun down(e: MotionEvent, id: Int, x: Float, y: Float) {
         if (FlightSession.paused) {
             menuItems.firstOrNull { it.rect.contains(x, y) }?.onTap?.invoke()
             return
@@ -157,15 +214,42 @@ class HudView(
             press(it.action)
             return
         }
-        if (touchStick && x > width * 0.3f) {
+        if (touchStick && x > width * 0.5f) {
             stickPointer = id
             stickOriginX = x
             stickOriginY = y
             stickX = 0.0; stickY = 0.0
+            return
+        }
+        // Anywhere else moves the camera.
+        if (camPointer < 0) {
+            camPointer = id
+            camLastX = x; camLastY = y
+            camDownX = x; camDownY = y
+            camDownTime = System.currentTimeMillis()
+        } else if (camPointer2 < 0) {
+            camPointer2 = id
+            pinchStartDistance = pointerDistance(e, camPointer, camPointer2) ?: 1f
+            pinchStartZoom = FlightSession.adjust(FlightSession.view).zoom
         }
     }
 
     private fun move(id: Int, x: Float, y: Float) {
+        if (id == camPointer && camPointer2 < 0) {
+            val dx = x - camLastX
+            val dy = y - camLastY
+            camLastX = x; camLastY = y
+            val v = FlightSession.view
+            val a = FlightSession.adjust(v)
+            // Drag the picture: right swings the camera round to the aircraft's left
+            // (or looks left), down raises the camera (or looks up).
+            val yaw = a.yawDeg - dx / width * 220.0
+            val pitch = a.pitchDeg + dy / height * 120.0
+            setAdjust(
+                if (v == CameraView.COCKPIT) a.copy(yawDeg = yaw.coerceIn(-160.0, 160.0), pitchDeg = pitch.coerceIn(-60.0, 80.0))
+                else a.copy(yawDeg = ((yaw + 540.0) % 360.0) - 180.0, pitchDeg = pitch.coerceIn(-88.0, 66.0)),
+            )
+        }
         if (id == throttlePointer) setThrottleFrom(y)
         if (id == stickPointer) {
             val range = unit * 4.5f
@@ -174,7 +258,34 @@ class HudView(
         }
     }
 
-    private fun up(id: Int) {
+    private fun up(e: MotionEvent, id: Int) {
+        if (id == camPointer2) {
+            camPointer2 = -1
+            // Carry on dragging with the remaining finger from where it is now.
+            val i = e.findPointerIndex(camPointer)
+            if (i >= 0) { camLastX = e.getX(i); camLastY = e.getY(i) }
+            saveAdjust()
+        }
+        if (id == camPointer) {
+            val now = System.currentTimeMillis()
+            val still = kotlin.math.hypot(camLastX - camDownX, camLastY - camDownY) < unit * 0.6f
+            if (camPointer2 < 0 && still && now - camDownTime < 300) {
+                if (now - lastTapTime < 400 && kotlin.math.hypot(camDownX - lastTapX, camDownY - lastTapY) < unit * 3) {
+                    setAdjust(CamAdjust())
+                    lastTapTime = 0L
+                } else {
+                    lastTapTime = now
+                    lastTapX = camDownX; lastTapY = camDownY
+                }
+            }
+            camPointer = camPointer2
+            camPointer2 = -1
+            if (camPointer >= 0) {
+                val i = e.findPointerIndex(camPointer)
+                if (i >= 0) { camLastX = e.getX(i); camLastY = e.getY(i); camDownX = camLastX; camDownY = camLastY }
+            }
+            saveAdjust()
+        }
         if (id == throttlePointer) throttlePointer = -1
         if (id == stickPointer) { stickPointer = -1; stickX = 0.0; stickY = 0.0 }
     }
@@ -186,11 +297,17 @@ class HudView(
     private fun press(a: Action) {
         when (a) {
             Action.GEAR -> FlightSession.commands += Command.ToggleGear
+            Action.FLAPS -> flaps = when {
+                flaps < 0.25 -> 0.5
+                flaps < 0.75 -> 1.0
+                else -> 0.0
+            }
             Action.BRAKE -> brakes = !brakes
             Action.SPEEDBRAKE -> speedBrake = !speedBrake
             Action.VIEW -> {
                 val all = CameraView.entries
                 FlightSession.view = all[(FlightSession.view.ordinal + 1) % all.size]
+                hintUntil = System.currentTimeMillis() + 3500
             }
             Action.MENU -> FlightSession.paused = true
         }
@@ -217,6 +334,7 @@ class HudView(
             throttle = throttle,
             brakes = brakes,
             speedBrake = speedBrake,
+            flaps = flaps,
         )
     }
 
@@ -237,6 +355,7 @@ class HudView(
         drawThrottle(canvas, t)
         drawButtons(canvas, t)
         if (touchStick && stickPointer >= 0) drawStick(canvas)
+        if (System.currentTimeMillis() < hintUntil && !FlightSession.paused) drawCameraHint(canvas)
         if (FlightSession.paused) drawMenu(canvas, t)
 
         postInvalidateOnAnimation()
@@ -358,6 +477,11 @@ class HudView(
         val vs = (t.verticalSpeedFpm / 10).roundToInt() * 10
         label(canvas, (if (vs > 0) "+" else "") + "%,d".format(vs) + " fpm", ax, cy + bh * 1.4f, size = baseText * 0.85f)
         label(canvas, "GS %d".format(t.groundKt.roundToInt()), ax, cy + bh * 2.3f, size = baseText * 0.8f)
+        // Radar altimeter: height above the ground below, when it's close.
+        val ra = t.heightAboveGroundM * 3.28084
+        if (ra < 5000 && !t.onGround) {
+            label(canvas, "R %,d".format((ra / 10).roundToInt() * 10), ax, cy + bh * 3.2f, size = baseText * 0.8f, color = if (ra < 500) amberColor else hudColor)
+        }
     }
 
     private fun drawWarnings(canvas: Canvas, t: Telemetry) {
@@ -369,7 +493,7 @@ class HudView(
         if (t.loadFactor > FlightSession.sim.spec.maxLoadFactor) warnings += "OVER-G" to warnColor
         if (t.flameout) warnings += "FLAMEOUT" to warnColor
         else if (t.fuelKg < t.fuelCapacityKg * 0.15) warnings += "FUEL LOW" to amberColor
-        if (!t.gearDown && t.altitudeFt < 1000 && t.calibratedKt < 200 && !t.onGround) warnings += "GEAR UP" to amberColor
+        if (t.gearPosition < 1.0 && t.heightAboveGroundM < 300 && t.calibratedKt < 200 && !t.onGround) warnings += "GEAR UP" to amberColor
         if (t.brakes) warnings += "BRAKES" to amberColor
         if (t.speedBrake) warnings += "SPEED BRAKE" to amberColor
         var y = height * 0.80f
@@ -401,7 +525,16 @@ class HudView(
     private fun drawButtons(canvas: Canvas, t: Telemetry) {
         for (b in buttons) {
             val (title, active) = when (b.action) {
-                Action.GEAR -> (if (t.gearDown) "GEAR DN" else "GEAR UP") to t.gearDown
+                Action.GEAR -> when {
+                    t.gearPosition >= 1.0 -> "GEAR DN"
+                    t.gearPosition <= 0.0 -> "GEAR UP"
+                    else -> "GEAR ···"
+                } to t.gearDown
+                Action.FLAPS -> when {
+                    flaps < 0.25 -> "FLAPS UP"
+                    flaps < 0.75 -> "FLAPS 1/2"
+                    else -> "FLAPS DN"
+                } to (flaps > 0.0)
                 Action.BRAKE -> "BRAKE" to brakes
                 Action.SPEEDBRAKE -> "SPD BRK" to speedBrake
                 Action.VIEW -> FlightSession.view.label.uppercase() to false
@@ -416,6 +549,15 @@ class HudView(
         if (!touchStick && !tilt.available) {
             label(canvas, "No tilt sensor: switch to touch stick in MENU", width / 2f, height * 0.9f, color = amberColor)
         }
+    }
+
+    private fun drawCameraHint(canvas: Canvas) {
+        val s = when (FlightSession.view) {
+            CameraView.COCKPIT -> "Drag to look around · double-tap to look ahead"
+            CameraView.TOWER, CameraView.FLYBY -> "Pinch to zoom · double-tap to reset"
+            else -> "Drag to move the camera · pinch to zoom · double-tap to reset"
+        }
+        label(canvas, s, width / 2f, height - margin - unit * 0.4f, size = baseText * 0.75f)
     }
 
     private fun drawStick(canvas: Canvas) {
@@ -472,7 +614,7 @@ class HudView(
         top += rows * (rowH + gap) + unit
         label(
             canvas,
-            "Tilt like a steering wheel to roll; tip the top edge away to dive. Back again to quit.",
+            "Tilt to fly · drag the picture to move the camera · Back again to quit.",
             width / 2f, min(top, height - unit * 2.2f), size = baseText * 0.7f,
         )
         label(

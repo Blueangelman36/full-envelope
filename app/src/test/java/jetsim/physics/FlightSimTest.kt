@@ -166,7 +166,7 @@ class FlightSimTest {
                 touchdownSink = t.verticalSpeedFpm
             }
             if (touched) {
-                PilotInput(throttle = 0.0, brakes = t.groundKt < 140, pitch = 0.0)
+                PilotInput(throttle = 0.0, brakes = t.groundKt < 140, pitch = 0.0, flaps = 1.0)
             } else {
                 // Follow a 3-degree path to the runway threshold at x = 0, then flare.
                 val distance = -t.position.x + 300
@@ -178,7 +178,7 @@ class FlightSimTest {
                 val pitch = ((wantVs - vs) * 0.08).coerceIn(-0.5, 0.5)
                 val speedErr = 75.0 - t.calibratedKt * 0.5144
                 val throttle = (0.4 + speedErr * 0.05).coerceIn(0.1, 0.84)
-                PilotInput(throttle = if (flare) 0.2 else throttle, pitch = pitch, roll = (-t.rollDeg / 20.0).coerceIn(-0.3, 0.3))
+                PilotInput(throttle = if (flare) 0.2 else throttle, pitch = pitch, roll = (-t.rollDeg / 20.0).coerceIn(-0.3, 0.3), flaps = 1.0)
             }
         }
         val t = s.telemetry()
@@ -188,5 +188,54 @@ class FlightSimTest {
         assertTrue("should stop, ground speed ${t.groundKt} kt", t.groundKt < 5)
         assertTrue("should stop on the runway, at ${t.position.x} m", t.position.x in 0.0..FlightSim.RUNWAY_LENGTH_M)
         assertTrue("touchdown should be gentle, $touchdownSink fpm", touchdownSink > -600)
+    }
+
+    @Test
+    fun gearTakesSecondsToTravel() {
+        val s = sim(StartPoint.AIR_LOW)
+        assertTrue("air start should have the gear up", s.telemetry().gearPosition == 0.0)
+        s.toggleGear()
+        s.fly(2.0) { PilotInput(throttle = 0.45) }
+        val half = s.telemetry().gearPosition
+        s.fly(3.0) { PilotInput(throttle = 0.45) }
+        val done = s.telemetry().gearPosition
+        println("gear: ${"%.2f".format(half)} after 2 s, ${"%.2f".format(done)} after 5 s")
+        assertTrue("gear should be on its way after 2 s, at $half", half in 0.3..0.6)
+        assertTrue("gear should be down after 5 s, at $done", done == 1.0)
+    }
+
+    @Test
+    fun flapsBlowBackAtHighSpeed() {
+        val s = sim(StartPoint.AIR_LOW)   // about 430 kt
+        s.fly(5.0) { PilotInput(throttle = 0.45, flaps = 1.0) }
+        val fast = s.telemetry().flapPosition
+        val s2 = sim(StartPoint.APPROACH) // about 165 kt
+        s2.fly(5.0) { PilotInput(throttle = 0.45, flaps = 1.0) }
+        val slow = s2.telemetry().flapPosition
+        println("flaps: ${"%.2f".format(fast)} at 430 kt, ${"%.2f".format(slow)} at 165 kt")
+        assertTrue("flaps should stay up at 430 kt, at $fast", fast < 0.01)
+        assertTrue("flaps should be down at 165 kt, at $slow", slow > 0.99)
+    }
+
+    @Test
+    fun hillsAreSolid() {
+        // Find a hill well away from the airfield and fly into its side.
+        var east = 0.0
+        var north = 0.0
+        var best = 0.0
+        for (e in -20 .. 20) for (n in -20..20) {
+            val x = e * 1000.0
+            val y = n * 1000.0
+            if (Terrain.distanceToRunway(x, y) < 15000) continue
+            val h = Terrain.height(x, y)
+            if (h > best) { best = h; east = x; north = y }
+        }
+        val s = FlightSim(Aircraft.stealthFighter)
+        s.place(Vec3(north - 3000.0, east, -(best - 40.0)), Vec3(150.0, 0.0, 0.0), Quat.fromEuler(0.0, 2.0.rad(), 0.0), 0.45)
+        s.fly(40.0) { t -> PilotInput(throttle = 0.45, pitch = ((-t.verticalSpeedFpm / 1000.0)).coerceIn(-0.3, 0.3)) }
+        val t = s.telemetry()
+        println("hill: top ${"%.0f".format(best)} m at ($east, $north); ${t.summary()}")
+        assertTrue("flying level into a ${"%.0f".format(best)} m hill 40 m below its top should crash", t.crashed)
+        assertTrue("the crash should be at the hill, not at sea level: ${t.altitudeFt} ft", t.altitudeFt * 0.3048 > best * 0.3)
     }
 }

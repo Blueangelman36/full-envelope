@@ -44,7 +44,11 @@ data class AircraftSpec(
     val machCritical: Double,       // where wave drag starts
     val waveDragPeak: Double,       // extra CD at Mach 1.05
     val gearDragCd: Double,
-    val brakeDragCd: Double,        // speed brake
+    val brakeDragCd: Double,        // speed brake, fully open
+    // Flaps, fully down: extra lift, drag and (nose-down) pitching moment
+    val flapCl: Double = 0.35,
+    val flapCd: Double = 0.045,
+    val flapCm: Double = -0.03,
 
     // Side force and moments (per rad; rate terms per normalised rate)
     val cyBeta: Double,
