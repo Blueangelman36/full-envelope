@@ -52,6 +52,16 @@ jobs:
       - name: Flight-model and unit tests
         run: gradle --no-daemon testDebugUnitTest
 
+      # Software-drawn pictures of each aircraft model (ModelPreviewTest), to look at
+      # without a phone. Kept with the run only.
+      - name: Upload the model previews
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: model-previews
+          path: app/build/model-previews/
+          if-no-files-found: ignore
+
       # With the signing secrets: a release APK signed with the app's one key, the only kind
       # ever published. Without them (Dependabot, forks, or before the key is set up): a debug
       # APK, which proves the code builds and is kept only as this run's artifact.
