@@ -355,7 +355,9 @@ object Aircraft {
         gearDragCd = 0.02, brakeDragCd = 0.0,
         flapCl = 0.0, flapCd = 0.0, flapCm = 0.0,
         cyBeta = -0.5, clBeta = -0.05, clP = -0.20, clR = 0.04, clDa = 0.05, clDr = 0.003,
-        cm0 = 0.01, cmAlpha = -0.2, cmQ = -4.0, cmDe = -0.35,
+        // The long chined forebody lifts ahead of the centre of gravity: only mildly
+        // stable, so the elevons can still trim the 7-8 degrees it needs at Mach 3.
+        cm0 = 0.02, cmAlpha = -0.12, cmQ = -4.0, cmDe = -0.35,
         cnBeta = 0.09, cnR = -0.15, cnP = -0.01, cnDa = 0.0, cnDr = 0.06,
         elevatorMax = 20.0.rad(), aileronMax = 20.0.rad(), rudderMax = 20.0.rad(),
         engineCount = 2,

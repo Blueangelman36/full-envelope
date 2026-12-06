@@ -44,6 +44,13 @@ object Aero {
         }
     }
 
+    /** How well the control surfaces work: they lose authority supersonic, like the lift slope. */
+    fun controlEffectiveness(mach: Double): Double = min(1.0, liftSlopeFactor(mach))
+
+    /** Pitch stability: the aerodynamic centre moves aft supersonic, so more nose-down for the same alpha. */
+    fun cmAlpha(spec: AircraftSpec, mach: Double): Double =
+        spec.cmAlpha * (1 + 1.0 * ((mach - 0.9) / 0.5).coerceIn(0.0, 1.0))
+
     /** Extra drag coefficient from shock waves. */
     fun waveDrag(spec: AircraftSpec, mach: Double): Double {
         val m = abs(mach)
@@ -107,7 +114,7 @@ object Aero {
 
         // Controls lose authority supersonic (same factor as lift slope, capped
         // at its low-speed value) and in a stall.
-        val effectiveness = min(1.0, liftSlopeFactor(mach)) * (1 - 0.5 * stall)
+        val effectiveness = controlEffectiveness(mach) * (1 - 0.5 * stall)
         val de = surfaces.elevator * effectiveness
         val da = surfaces.aileron * effectiveness
         val dr = surfaces.rudder * effectiveness
@@ -119,8 +126,7 @@ object Aero {
         val qHat = omegaBody.y * spec.chordM / (2 * vRate)
         val rHat = omegaBody.z * spec.spanM / (2 * vRate)
 
-        // The aerodynamic centre moves aft supersonic: more nose-down for the same alpha.
-        val cmAlpha = spec.cmAlpha * (1 + 1.0 * ((mach - 0.9) / 0.5).coerceIn(0.0, 1.0))
+        val cmAlpha = cmAlpha(spec, mach)
 
         val cy = spec.cyBeta * beta + -0.15 * dr
         val cRoll = spec.clBeta * beta + spec.clP * pHat + spec.clR * rHat + spec.clDa * da + spec.clDr * dr

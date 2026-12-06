@@ -458,19 +458,28 @@ class FlightSim(val spec: AircraftSpec) {
         // In a pull, load factor is about 1 + pitch rate x speed / g, so the rate allows for the 1 g already there.
         val gLimitedRate = (spec.maxLoadFactor - 1.0) * G / max(v, 1.0)
         val maxQ = min(spec.maxPitchRate, gLimitedRate)
-        val qCmd = input.pitch * maxQ
+        // Angle-of-attack limit: past 85% of the stall angle the stick can't pull any
+        // harder, and the nose comes down by itself if it is already beyond.
+        val alpha = kotlin.math.atan2(airVelBody.z, max(airVelBody.x, 1.0))
+        val mach = v / atm.speedOfSound
+        val alphaRoom = 0.85 * Aero.stallAngle(spec, mach) - alpha
+        val qCmd = min(input.pitch * maxQ, 2.0 * alphaRoom)
         val kp = 0.45 * gainScale
         val ki = 0.7 * gainScale
         val qErr = omega.y - qCmd
         val elevator: Double
         if (airborne && qbar > 500.0) {
+            // Feed-forward of most of the elevator that trims the current angle of attack,
+            // so the integrator need not wind it up by itself (slow at high dynamic pressure,
+            // where the commanded rates are small).
+            val trim = trimElevator(spec, alpha.coerceIn(-0.5, 0.5), mach)
             if (!wasAirborne) {
                 // Bumpless transfer at lift-off: start the integrator where the
                 // elevator already is, so the nose doesn't jump.
-                pitchIntegrator = lastSurfaces.elevator - kp * qErr
+                pitchIntegrator = lastSurfaces.elevator - kp * qErr - trim
             }
             pitchIntegrator = (pitchIntegrator + ki * qErr * STEP).coerceIn(-spec.elevatorMax, spec.elevatorMax)
-            elevator = (kp * qErr + pitchIntegrator).coerceIn(-spec.elevatorMax, spec.elevatorMax)
+            elevator = (kp * qErr + pitchIntegrator + trim).coerceIn(-spec.elevatorMax, spec.elevatorMax)
             wasAirborne = true
         } else {
             // On the ground (or nearly stopped) the stick moves the elevator directly.
@@ -491,6 +500,12 @@ class FlightSim(val spec: AircraftSpec) {
             .coerceIn(-spec.rudderMax, spec.rudderMax)
 
         return Surfaces(elevator, aileron, rudder)
+    }
+
+    /** 80% of the elevator that balances the pitching moment at [alpha]. */
+    private fun trimElevator(spec: AircraftSpec, alpha: Double, mach: Double): Double {
+        val moment = spec.cm0 + spec.flapCm * flapPosition + Aero.cmAlpha(spec, mach) * kotlin.math.sin(alpha)
+        return (-0.8 * moment / (spec.cmDe * Aero.controlEffectiveness(mach))).coerceIn(-spec.elevatorMax, spec.elevatorMax)
     }
 
     private fun engine(dt: Double, atm: Atmosphere.State, mach: Double): Double {

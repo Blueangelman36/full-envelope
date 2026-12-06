@@ -217,15 +217,16 @@ class AircraftTest(named: Named) {
                 nextTrace += if (touched) 20.0 else 8.0
             }
             if (touched) {
-                // Lower the nose gently, then brake once the nose wheel is down.
+                // Lower the nose gently (a push is a negative stick), then brake once the nose wheel is down.
                 val noseUp = ((t.pitchDeg - 1.0) / 8.0).coerceIn(0.0, 0.6)
-                PilotInput(throttle = 0.0, brakes = t.pitchDeg < 1.5 && t.groundKt < spec.approachSpeedMs * 1.94, pitch = noseUp, flaps = 1.0)
+                PilotInput(throttle = 0.0, brakes = t.pitchDeg < 1.5 && t.groundKt < spec.approachSpeedMs * 1.94, pitch = -noseUp, flaps = 1.0)
             } else {
                 minSpeed = minOf(minSpeed, t.calibratedKt)
                 // Follow the glide path to the aim point, then flare.
                 val distance = aim - t.position.x
                 val targetAlt = max(0.0, distance * tan(glide.rad())) + wheelHeight
-                val altErr = targetAlt - t.heightAboveGroundM
+                // Height above the runway (at sea level), not above the hills under the approach.
+                val altErr = targetAlt - t.altitudeFt * 0.3048
                 val flare = t.heightAboveGroundM < flareHeight + wheelHeight
                 val pathSink = spec.approachSpeedMs * glide.rad()
                 val wantVs = when {
