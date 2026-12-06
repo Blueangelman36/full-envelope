@@ -1,7 +1,10 @@
 package jetsim.app
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.hardware.SensorManager
 import android.opengl.GLSurfaceView
 import android.os.Build
@@ -16,14 +19,20 @@ import jetsim.render.SceneRenderer
 import javax.microedition.khronos.egl.EGL10
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.egl.EGLDisplay
+import kotlin.concurrent.thread
+import kotlin.math.roundToInt
 
-class MainActivity : Activity() {
+class MainActivity : Activity(), HudHost {
     private lateinit var glView: GLSurfaceView
     private lateinit var hud: HudView
     private lateinit var tilt: TiltInput
+    /** The surface size last asked for; (0, 0) means "the view's own size". */
+    private var appliedSurface = Pair(0, 0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val prefs = getSharedPreferences("settings", MODE_PRIVATE)
+        FlightSession.settings = Settings.load(prefs)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= 28) {
             window.attributes.layoutInDisplayCutoutMode =
@@ -39,7 +48,10 @@ class MainActivity : Activity() {
             setRenderer(SceneRenderer())
             renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
         }
-        hud = HudView(this, tilt, getSharedPreferences("settings", MODE_PRIVATE)) { finish() }
+        // Lower graphics settings draw the 3D picture into a smaller surface, which the
+        // system scales up to the screen; the HUD, a separate view, stays sharp.
+        glView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> glView.post { applyGraphics() } }
+        hud = HudView(this, tilt, prefs, this)
 
         setContentView(FrameLayout(this).apply {
             addView(glView)
@@ -49,6 +61,40 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { hud.onBack() }
         }
+
+        if (FlightSession.settings.checkForUpdates) checkForUpdates() else FlightSession.update = UpdateStatus.Off
+    }
+
+    // ---- HudHost: what the HUD's menu asks of the activity -----------------------------
+
+    override fun exit() = finish()
+
+    override fun openLink(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (e: ActivityNotFoundException) {
+            FlightSession.update = UpdateStatus.Unavailable("No app on this phone opens web links. Download it from: $url")
+        }
+    }
+
+    override fun settingsChanged() = applyGraphics()
+
+    override fun checkForUpdates() {
+        FlightSession.update = UpdateStatus.Checking
+        thread(isDaemon = true, name = "update-check") {
+            FlightSession.update = UpdateCheck.check(BuildConfig.RELEASES_API, BuildConfig.VERSION_CODE, BuildConfig.APK_NAME)
+        }
+    }
+
+    private fun applyGraphics() {
+        val w = glView.width
+        val h = glView.height
+        if (w == 0 || h == 0) return
+        val scale = FlightSession.settings.graphics.renderScale
+        val size = if (scale >= 1f) Pair(0, 0) else Pair((w * scale).roundToInt(), (h * scale).roundToInt())
+        if (size == appliedSurface) return
+        appliedSurface = size
+        if (scale >= 1f) glView.holder.setSizeFromLayout() else glView.holder.setFixedSize(size.first, size.second)
     }
 
     @Deprecated("Used only before Android 13; newer versions use the OnBackInvokedCallback.")

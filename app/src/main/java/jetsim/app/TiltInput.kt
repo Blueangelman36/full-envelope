@@ -68,8 +68,9 @@ class TiltInput(private val sensors: SensorManager, private val rotation: () -> 
             neutralPitch = tiltBack
             calibrateRequested = false
         }
-        roll = shape(wheel / Math.toRadians(35.0))
-        pitch = shape(-(tiltBack - neutralPitch) / Math.toRadians(25.0))
+        val sensitivity = FlightSession.settings.tiltSensitivity
+        roll = shape(wheel / Math.toRadians(sensitivity.rollFullDeg))
+        pitch = shape(-(tiltBack - neutralPitch) / Math.toRadians(sensitivity.pitchFullDeg))
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}

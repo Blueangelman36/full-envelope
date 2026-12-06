@@ -6,6 +6,7 @@ import android.opengl.Matrix
 import jetsim.app.CameraView
 import jetsim.app.Command
 import jetsim.app.FlightSession
+import jetsim.app.Graphics
 import jetsim.physics.Quat
 import jetsim.physics.Telemetry
 import jetsim.physics.Terrain
@@ -93,6 +94,8 @@ class SceneRenderer : GLSurfaceView.Renderer {
     private var width = 1
     private var height = 1
     private var lastNanos = 0L
+    private var rateStart = 0L
+    private var rateFrames = 0
     private var chaseAttitude = Quat.IDENTITY
     private var flybyEye: Vec3? = null
 
@@ -142,6 +145,13 @@ class SceneRenderer : GLSurfaceView.Renderer {
         val now = System.nanoTime()
         val dt = if (lastNanos == 0L) 0.0 else ((now - lastNanos) / 1e9).coerceIn(0.0, 0.1)
         lastNanos = now
+        rateFrames++
+        if (rateStart == 0L) rateStart = now
+        if (now - rateStart > 500_000_000L) {
+            FlightSession.frameRate = rateFrames * 1e9 / (now - rateStart)
+            rateStart = now
+            rateFrames = 0
+        }
 
         val sim = FlightSession.sim
         while (true) {
@@ -359,7 +369,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
         val tile = Meshes.CLOUD_TILE_M
         val tx = floor(eye.x / tile)
         val ty = floor(eye.y / tile)
-        val reach = if (altitude > 5000) 2 else 1
+        val reach = if (altitude > 5000 && FlightSession.settings.graphics != Graphics.LOW) 2 else 1
         for (i in -reach..reach) for (j in -reach..reach) {
             worldModel(Vec3((tx + i) * tile, (ty + j) * tile, 0.0) - eye, Quat.IDENTITY)
             GLES30.glUniformMatrix4fv(loc(cloudProgram, "uModel"), 1, false, model, 0)

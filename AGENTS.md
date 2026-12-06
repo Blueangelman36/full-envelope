@@ -65,6 +65,20 @@ only pass/fail.
 - **The fly-by-wire integrator starts from the current elevator at lift-off**
   ("bumpless transfer"); without it the nose jumps as the wheels leave the ground.
 
+- **The update check depends on three things staying as they are**: the repository is
+  public (GitHub's releases API is read without a token; never put one in the APK), release
+  tags are `build-<versionCode>`, and the APK is named after the repository
+  (`BuildConfig.APK_NAME`, from `GITHUB_REPOSITORY`, matching `dist/<name>.apk` in
+  build.yml). Change one and phones stop being offered updates, silently.
+- **`MiniJson` instead of a JSON library or `org.json`**: the app has no dependencies on
+  purpose, and `org.json` is a stub that throws in the PC unit tests.
+- **Settings keys `touchStick` and `invertPitch` predate `Settings`** and keep their names
+  so existing phones keep their choices. A saved enum name that no longer exists falls back
+  to the default; renaming an enum constant resets that setting.
+- **The Graphics setting shrinks the GL surface** (`holder.setFixedSize`); the HUD is a
+  separate view at full resolution. Anything that maps HUD pixels to 3D angles must use the
+  HUD's own size, never the GL surface's.
+
 - **When editing files with Python on Windows, pass `encoding="utf-8"`.** The default is
   cp1252, which once turned the HUD's `·` into invalid UTF-8.
 

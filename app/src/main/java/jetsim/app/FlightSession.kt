@@ -47,4 +47,13 @@ object FlightSession {
     fun adjust(v: CameraView) = camAdjust[v] ?: CamAdjust()
     /** Set by the GL thread after a reset, so the UI can re-centre the tilt and the throttle. */
     @Volatile var resetCount = 0
+
+    /** The user's settings; replaced whole when one changes. */
+    @Volatile var settings = Settings()
+
+    /** Frames drawn per second, measured by the GL thread over the last half second. */
+    @Volatile var frameRate = 0.0
+
+    /** The newest answer from the update check (set by its background thread). */
+    @Volatile var update: UpdateStatus = UpdateStatus.Checking
 }

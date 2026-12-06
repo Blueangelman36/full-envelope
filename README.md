@@ -8,11 +8,12 @@ ground to the edge of space. You fly by tilting the phone. Built in the spirit o
 2009-era mobile flight simulators: real physics on a phone, not an arcade game. All art,
 code and aircraft models here are original.
 
-**Status: Phase 0** (2026-12-06). One aircraft (a stealth fighter in the F-22 class) with
+**Status: Phase 1** (2026-12-06). One aircraft (a stealth fighter in the F-22 class) with
 moving control surfaces, gear, flaps and speed brake; an airfield in farmland, with hills,
-lakes and a mountain range; tilt or touch controls, a HUD, five camera views you can move.
-This phase exists to answer one question: can a phone fly a physically modelled jet
-smoothly from a standstill to Mach 2 at 45,000 ft? See [the plan](#plan).
+lakes and a mountain range; tilt or touch controls, a HUD, five camera views you can move;
+a settings page; and the app tells you when a new version is out. Phase 0's question, can a
+phone fly a physically modelled jet smoothly from the runway to Mach 1.5 at 44,000 ft, has
+been answered yes on the owner's phone. See [the plan](#plan).
 
 ## Install it (easiest way)
 
@@ -48,7 +49,13 @@ On GitHub: **Actions → Build APK → Run workflow → Run workflow**. It takes
    **Allow from this source**, go back, tap **Install**.
 3. Open **Full Envelope**. It starts on the runway with the brakes on.
 
-To update later: install the newer `.apk` the same way. Settings are kept.
+To update later: when a new version is out, the app says so for a few seconds after it
+starts, and **MENU** shows **Download Full Envelope 0.1.x**. Tap it, open the downloaded
+file, tap **Update**. Settings and camera positions are kept. (Or install the newer `.apk`
+from Releases the same way as the first time.)
+
+Want updates without opening the app? [Obtainium](https://github.com/ImranR98/Obtainium)
+can watch this repository's Releases page and install new versions for you.
 
 ## How to fly
 
@@ -73,8 +80,24 @@ To update later: install the newer `.apk` the same way. Settings are kept.
 - **SPD BRK** raises the speed brake on the jet's back. **R** under the altitude is your
   height above the ground below (radar altimeter), shown under 5,000 ft.
 - **Back** opens the menu; back again quits.
-- Prefer thumbs? **MENU → Controls** switches to a touch stick: drag anywhere on the right
-  half of the screen. (The camera then moves from the left half.)
+- Prefer thumbs? **MENU → Settings → Controls** switches to a touch stick: drag anywhere on
+  the right half of the screen. (The camera then moves from the left half.)
+
+### Settings (MENU → Settings)
+
+Tap a setting to change it; each is kept between launches.
+
+| Setting | Choices | What it does |
+|---|---|---|
+| Controls | tilt, touch stick | How you fly. |
+| Pitch | normal, inverted | Swaps nose up and nose down. |
+| Tilt sensitivity | low, normal, high | How far you tilt for full stick: 45°, 35° or 26° to roll, 32°, 25° or 19° to pitch. |
+| Graphics | High, Medium, Low | Medium and Low draw the 3D picture at 80% and 60% resolution (Low also draws fewer distant clouds). The HUD stays sharp. Try them if the picture stutters. |
+| Units | knots and feet, km/h and metres | Speeds and heights on the HUD. Fuel is always kg. |
+| Frame rate | shown, hidden | Frames per second, top left. Useful when reporting how it runs. |
+| Update check at start | on, off | Whether the app asks GitHub for a newer version when it opens. |
+| Check for updates now | | Asks straight away. |
+| Reset all camera views | | Puts every camera back where it started. |
 
 ## How it works (simple breakdown)
 
@@ -108,7 +131,13 @@ To update later: install the newer `.apk` the same way. Settings are kept.
     afterburner plume with shock diamonds and glowing nozzles.
   - CI compiles every shader before building, since a shader error would only show on the
     phone.
-- **Phone** (`jetsim/app`): the gravity sensor for tilt, a HUD and controls drawn on top.
+- **Phone** (`jetsim/app`): the gravity sensor for tilt, a HUD and controls drawn on top,
+  a settings page.
+- **Updates** (`jetsim/app/UpdateCheck.kt`): when the app opens it reads this repository's
+  public Releases list from GitHub (no account or token involved), picks the highest
+  `build-<number>` that has its APK attached, and offers it if that number is higher than
+  the installed one. That is the only thing the app uses the internet for. It works while
+  the repository is public; a private one makes the check say so instead.
 - **Delivery**: GitHub Actions runs the tests, builds a signed APK and publishes it to
   Releases. No Play Store, no accounts beyond GitHub, $0.
 
@@ -116,8 +145,8 @@ To update later: install the newer `.apk` the same way. Settings are kept.
 
 | Phase | What | Status |
 |---|---|---|
-| 0 | Atmosphere, flight model, one jet, flat world, tilt control, HUD | **built, not yet flown on a phone** |
-| 1 | In-app update check, settings, README polish | next |
+| 0 | Atmosphere, flight model, one jet, flat world, tilt control, HUD | **done**: flown on the owner's phone, runway to Mach 1.5 at 44,000 ft |
+| 1 | In-app update check, settings, README polish | **built**, not yet tried on a phone |
 | 2 | Six aircraft: stealth fighter, swing-wing bomber, flying-wing bomber, Mach-3 reconnaissance jet, heavy bomber, air-launched rocket plane | |
 | 3 | Cockpit instruments, more camera views | |
 | 4 | More airports, time of day, wind, turbulence, weather, failures (terrain and clouds came early) | |
@@ -134,21 +163,26 @@ staying numerically sound; landing from the approach with flaps; the gear taking
 to travel; flaps blowing back at speed; flying into a hill crashing on the hill, not at
 sea level; and the terrain itself: flat at the airfield, nothing high within 25 km,
 mountains to the north-east, no cliffs, and the coarse version used for distant ground
-keeping the same shape. Each test prints what it
-measured into the CI log.
+keeping the same shape. The update check is tested against GitHub's real answer format:
+it offers the highest build number (compared as a number, so 10 beats 9), skips releases
+still building (no APK yet), drafts, pre-releases and other tags, and never reports "up to
+date" when it couldn't read the answer. Each test prints what it measured into the CI log.
 
 ## What is not verified
 
-- **Nothing has run on a phone yet.** Frame rate, tilt directions and how the controls
-  feel are untested. If pitch feels backwards, **MENU → Pitch: inverted**.
+- **Phone testing so far is one phone** (the owner's): tilt directions work, frame rate
+  is fine, and graphics pass 2 looks right in flight. Other phones, especially slower
+  ones, are untried. If pitch feels backwards: **MENU → Settings → Pitch**.
 - The aircraft's numbers are approximate public figures for its class plus textbook
   stability values, tuned until the tests pass. They are not manufacturer data.
-- The second graphics pass (2026-12-06: terrain, new model with moving parts, camera
-  controls) has been compiled and its shaders validated, but not yet seen on a phone.
-  In particular: how fast the terrain draws on a mid-range phone; whether the phone's
-  GPU computes the terrain exactly as the flight model does (it should: integer hashing
-  on both sides, but only a phone can show it); and phones without a stencil buffer
+- Graphics pass 2 has been seen on one phone. Still unchecked: landing on a hillside
+  (whether the phone's GPU computes the terrain exactly as the flight model does; it
+  should, with integer hashing on both sides), and phones without a stencil buffer
   (terrain and shadow still draw, with small flaws).
+- Phase 1 (settings, update check) has passed its tests and builds, but hasn't run on a
+  phone yet. The first real test of the update check is the release *after* the one that
+  brings it: the first version with the check can only find something once a newer one
+  exists.
 
 ## Troubleshooting
 

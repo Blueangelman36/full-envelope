@@ -24,6 +24,10 @@ val versionCodeOffset = kit("versionCodeOffset").toInt()
 // one installs as an update. A local build is versionCode 1 and never outranks a release.
 val runNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
 
+// Where the in-app update check looks: this repository's releases, as GitHub Actions names
+// it ("owner/name"). Empty on a PC build, which then says there is nowhere to check.
+val repository = System.getenv("GITHUB_REPOSITORY").orEmpty()
+
 android {
     // The Kotlin package. What the phone sees is applicationId, which can differ.
     namespace = "jetsim.app"
@@ -43,6 +47,12 @@ android {
         versionCode = (runNumber ?: 1) + versionCodeOffset
         versionName = if (runNumber != null) "$versionPrefix.$runNumber" else "$versionPrefix-dev"
         resValue("string", "app_name", kit("appName"))
+        buildConfigField(
+            "String", "RELEASES_API",
+            if (repository.isEmpty()) "\"\"" else "\"https://api.github.com/repos/$repository/releases?per_page=30\"",
+        )
+        // CI names the APK after the repository (build.yml: dist/<name>.apk).
+        buildConfigField("String", "APK_NAME", "\"${repository.substringAfter('/')}.apk\"")
     }
 
     signingConfigs {

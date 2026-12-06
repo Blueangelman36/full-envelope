@@ -22,22 +22,33 @@ import kotlin.math.floor
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+/** What the HUD's menu needs from the activity. */
+interface HudHost {
+    fun exit()
+    fun openLink(url: String)
+    /** A setting changed; the activity applies what the HUD can't (the 3D resolution). */
+    fun settingsChanged()
+    fun checkForUpdates()
+}
+
 /**
  * The head-up display and every on-screen control: throttle, buttons, the
- * optional touch stick and the pause menu. Draws every display frame, and on
- * each frame hands the pilot's inputs to [FlightSession].
+ * optional touch stick, the pause menu and the settings page. Draws every display
+ * frame, and on each frame hands the pilot's inputs to [FlightSession].
  */
 @SuppressLint("ViewConstructor")
 class HudView(
     context: Context,
     private val tilt: TiltInput,
     private val prefs: SharedPreferences,
-    private val onExit: () -> Unit,
+    private val host: HudHost,
 ) : View(context) {
 
     private enum class Action { GEAR, FLAPS, BRAKE, SPEEDBRAKE, VIEW, MENU }
+    private enum class Page { MAIN, SETTINGS }
     private class Button(val action: Action, val rect: RectF)
     private class MenuItem(val label: String, val rect: RectF, val onTap: () -> Unit)
+    private class Entry(val label: String, val highlight: Boolean = false, val onTap: () -> Unit)
 
     // Controls state (UI thread only)
     private var throttle = 0.0
@@ -50,9 +61,12 @@ class HudView(
     private var stickOriginY = 0f
     private var stickX = 0.0
     private var stickY = 0.0
-    private var touchStick = prefs.getBoolean("touchStick", false)
-    private var invertPitch = prefs.getBoolean("invertPitch", false)
+    private val settings get() = FlightSession.settings
+    private var page = Page.MAIN
     private var crashMenuShown = false
+    /** Shows "update available" over the flight once, for a few seconds, when the check finds one. */
+    private var updateAnnounced = false
+    private var updateBannerUntil = 0L
 
     // Camera gestures: one finger swings the camera round (or looks round, in the
     // cockpit), two fingers pinch to zoom, a double tap puts it back.
@@ -214,7 +228,7 @@ class HudView(
             press(it.action)
             return
         }
-        if (touchStick && x > width * 0.5f) {
+        if (settings.touchStick && x > width * 0.5f) {
             stickPointer = id
             stickOriginX = x
             stickOriginY = y
@@ -309,13 +323,28 @@ class HudView(
                 FlightSession.view = all[(FlightSession.view.ordinal + 1) % all.size]
                 hintUntil = System.currentTimeMillis() + 3500
             }
-            Action.MENU -> FlightSession.paused = true
+            Action.MENU -> openMenu()
         }
     }
 
-    /** Back opens the menu; back with the menu open leaves the app. */
+    private fun openMenu() {
+        page = Page.MAIN
+        FlightSession.paused = true
+    }
+
+    /** Back opens the menu; back from Settings returns to the menu; back from the menu leaves the app. */
     fun onBack() {
-        if (FlightSession.paused) onExit() else FlightSession.paused = true
+        when {
+            !FlightSession.paused -> openMenu()
+            page == Page.SETTINGS -> page = Page.MAIN
+            else -> host.exit()
+        }
+    }
+
+    private fun change(new: Settings) {
+        FlightSession.settings = new
+        new.save(prefs)
+        host.settingsChanged()
     }
 
     fun pause() {
@@ -323,11 +352,12 @@ class HudView(
     }
 
     private fun publishInput() {
-        val sign = if (invertPitch) -1.0 else 1.0
+        val s = settings
+        val sign = if (s.invertPitch) -1.0 else 1.0
         // Pull is positive. The touch stick works like a real one: drag down (towards
         // you) to pull, up to push.
-        val pull = if (touchStick) -stickY else tilt.pitch
-        val roll = if (touchStick) stickX else tilt.roll
+        val pull = if (s.touchStick) -stickY else tilt.pitch
+        val roll = if (s.touchStick) stickX else tilt.roll
         FlightSession.input = PilotInput(
             pitch = pull * sign,
             roll = roll,
@@ -345,7 +375,13 @@ class HudView(
         publishInput()
         if (t.crashed && !crashMenuShown) {
             crashMenuShown = true
-            FlightSession.paused = true
+            openMenu()
+        }
+        val now = System.currentTimeMillis()
+        val update = FlightSession.update
+        if (update is UpdateStatus.Available && !updateAnnounced) {
+            updateAnnounced = true
+            updateBannerUntil = now + 8000
         }
 
         drawAttitude(canvas, t)
@@ -354,8 +390,14 @@ class HudView(
         drawWarnings(canvas, t)
         drawThrottle(canvas, t)
         drawButtons(canvas, t)
-        if (touchStick && stickPointer >= 0) drawStick(canvas)
-        if (System.currentTimeMillis() < hintUntil && !FlightSession.paused) drawCameraHint(canvas)
+        if (settings.touchStick && stickPointer >= 0) drawStick(canvas)
+        if (now < hintUntil && !FlightSession.paused) drawCameraHint(canvas)
+        if (now < updateBannerUntil && update is UpdateStatus.Available && !FlightSession.paused) {
+            label(canvas, "${update.release.name} is out · MENU to download it", width / 2f, margin + unit * 4.6f, color = amberColor, size = baseText * 0.8f)
+        }
+        if (settings.showFrameRate) {
+            label(canvas, "%.0f fps".format(FlightSession.frameRate), margin + insetLeft, margin + unit * 0.8f, align = Paint.Align.LEFT, size = baseText * 0.75f)
+        }
         if (FlightSession.paused) drawMenu(canvas, t)
 
         postInvalidateOnAnimation()
@@ -461,26 +503,37 @@ class HudView(
         val bw = unit * 4.6f
         val bh = unit * 1.5f
 
-        label(canvas, "KCAS", sx, cy - bh, size = baseText * 0.75f)
+        val metric = settings.units == Units.METRIC
+        label(canvas, if (metric) "KM/H CAS" else "KCAS", sx, cy - bh, size = baseText * 0.75f)
         box(canvas, sx, cy, bw, bh)
-        label(canvas, t.calibratedKt.roundToInt().toString(), sx, cy + unit * 0.32f, size = baseText * 1.15f)
+        val speed = if (metric) t.calibratedKt * KMH_PER_KT else t.calibratedKt
+        label(canvas, speed.roundToInt().toString(), sx, cy + unit * 0.32f, size = baseText * 1.15f)
         label(canvas, "M %.2f".format(t.mach), sx, cy + bh * 1.4f)
         val gColor = if (t.loadFactor > FlightSession.sim.spec.maxLoadFactor) warnColor else hudColor
         label(canvas, "G %.1f".format(t.loadFactor), sx, cy + bh * 2.3f, color = gColor)
         label(canvas, "α %.0f".format(t.alphaDeg), sx, cy + bh * 3.2f, size = baseText * 0.8f)
 
-        label(canvas, "FEET", ax, cy - bh, size = baseText * 0.75f)
+        label(canvas, if (metric) "METRES" else "FEET", ax, cy - bh, size = baseText * 0.75f)
         box(canvas, ax, cy, bw * 1.15f, bh)
-        val alt = t.altitudeFt
+        val alt = if (metric) t.altitudeFt * M_PER_FT else t.altitudeFt
         val altText = if (alt < 1000) alt.roundToInt().toString() else "%,d".format((alt / 10).roundToInt() * 10)
         label(canvas, altText, ax, cy + unit * 0.32f, size = baseText * 1.15f)
-        val vs = (t.verticalSpeedFpm / 10).roundToInt() * 10
-        label(canvas, (if (vs > 0) "+" else "") + "%,d".format(vs) + " fpm", ax, cy + bh * 1.4f, size = baseText * 0.85f)
-        label(canvas, "GS %d".format(t.groundKt.roundToInt()), ax, cy + bh * 2.3f, size = baseText * 0.8f)
-        // Radar altimeter: height above the ground below, when it's close.
-        val ra = t.heightAboveGroundM * 3.28084
-        if (ra < 5000 && !t.onGround) {
-            label(canvas, "R %,d".format((ra / 10).roundToInt() * 10), ax, cy + bh * 3.2f, size = baseText * 0.8f, color = if (ra < 500) amberColor else hudColor)
+        val vsText = if (metric) {
+            val ms = t.verticalSpeedFpm * M_PER_FT / 60.0
+            (if (ms >= 0.05) "+" else "") + (if (abs(ms) < 10) "%.1f" else "%,.0f").format(ms) + " m/s"
+        } else {
+            val vs = (t.verticalSpeedFpm / 10).roundToInt() * 10
+            (if (vs > 0) "+" else "") + "%,d".format(vs) + " fpm"
+        }
+        label(canvas, vsText, ax, cy + bh * 1.4f, size = baseText * 0.85f)
+        val gs = if (metric) t.groundKt * KMH_PER_KT else t.groundKt
+        label(canvas, "GS %d".format(gs.roundToInt()), ax, cy + bh * 2.3f, size = baseText * 0.8f)
+        // Radar altimeter: height above the ground below, when it's close (5,000 ft, 1,500 m).
+        val raM = t.heightAboveGroundM
+        if (raM < 1524 && !t.onGround) {
+            val ra = if (metric) raM else raM / M_PER_FT
+            val step = if (metric) 5 else 10
+            label(canvas, "R %,d".format((ra / step).roundToInt() * step), ax, cy + bh * 3.2f, size = baseText * 0.8f, color = if (raM < 152) amberColor else hudColor)
         }
     }
 
@@ -546,7 +599,7 @@ class HudView(
             canvas.drawRoundRect(b.rect, unit * 0.4f, unit * 0.4f, line)
             label(canvas, title, b.rect.centerX(), b.rect.centerY() + unit * 0.3f, size = baseText * 0.85f)
         }
-        if (!touchStick && !tilt.available) {
+        if (!settings.touchStick && !tilt.available) {
             label(canvas, "No tilt sensor: switch to touch stick in MENU", width / 2f, height * 0.9f, color = amberColor)
         }
     }
@@ -573,54 +626,99 @@ class HudView(
         fill.color = Color.argb(215, 8, 14, 28)
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill)
 
-        val title = if (t.crashed) "CRASHED: ${t.crashReason}" else "PAUSED"
-        label(canvas, title, width / 2f, margin + unit * 1.6f, color = if (t.crashed) warnColor else hudColor, size = baseText * 1.3f)
+        val title = when {
+            page == Page.SETTINGS -> "SETTINGS"
+            t.crashed -> "CRASHED: ${t.crashReason}"
+            else -> "PAUSED"
+        }
+        label(canvas, title, width / 2f, margin + unit * 1.6f, color = if (t.crashed && page == Page.MAIN) warnColor else hudColor, size = baseText * 1.3f)
 
+        val entries = if (page == Page.MAIN) mainEntries(t) else settingsEntries()
         menuItems.clear()
-        val items = mutableListOf<Pair<String, () -> Unit>>()
-        if (!t.crashed) items += "Resume" to { FlightSession.paused = false }
-        for (s in StartPoint.entries) items += s.label to { applyStart(s) }
-        items += (if (touchStick) "Controls: touch stick (tap for tilt)" else "Controls: tilt (tap for touch stick)") to {
-            touchStick = !touchStick
-            prefs.edit().putBoolean("touchStick", touchStick).apply()
-        }
-        items += (if (invertPitch) "Pitch: inverted (tap for normal)" else "Pitch: normal (tap to invert)") to {
-            invertPitch = !invertPitch
-            prefs.edit().putBoolean("invertPitch", invertPitch).apply()
-        }
-        items += "Centre the tilt here" to { tilt.calibrate() }
-
         val colW = min(width * 0.42f, unit * 26f)
         val rowH = unit * 1.75f
         val gap = unit * 0.35f
-        val cols = 2
-        val rows = (items.size + 1) / 2
-        val totalW = colW * cols + gap
-        val left = (width - totalW) / 2
-        var top = margin + unit * 3f
-        for ((i, item) in items.withIndex()) {
-            val c = i / rows
-            val r = i % rows
-            val x = left + c * (colW + gap)
-            val y = top + r * (rowH + gap)
+        val rows = (entries.size + 1) / 2
+        val left = (width - (colW * 2 + gap)) / 2
+        val top = margin + unit * 3f
+        for ((i, entry) in entries.withIndex()) {
+            val x = left + (i / rows) * (colW + gap)
+            val y = top + (i % rows) * (rowH + gap)
             val rect = RectF(x, y, x + colW, y + rowH)
-            menuItems += MenuItem(item.first, rect, item.second)
-            fill.color = Color.argb(170, 30, 50, 70)
+            menuItems += MenuItem(entry.label, rect, entry.onTap)
+            fill.color = if (entry.highlight) Color.argb(190, 90, 64, 10) else Color.argb(170, 30, 50, 70)
             canvas.drawRoundRect(rect, unit * 0.4f, unit * 0.4f, fill)
-            line.color = hudColor
+            line.color = if (entry.highlight) amberColor else hudColor
             canvas.drawRoundRect(rect, unit * 0.4f, unit * 0.4f, line)
-            label(canvas, item.first, rect.centerX(), rect.centerY() + unit * 0.3f, size = baseText * 0.85f)
+            label(canvas, entry.label, rect.centerX(), rect.centerY() + unit * 0.3f, size = baseText * 0.85f,
+                color = if (entry.highlight) amberColor else hudColor)
         }
-        top += rows * (rowH + gap) + unit
+        line.color = hudColor
+
+        var y = min(top + rows * (rowH + gap) + unit, height - margin - unit * 2.4f)
+        val note = if (page == Page.MAIN) "Tilt to fly · drag the picture to move the camera · Back again to quit."
+        else "Lower graphics draw the 3D picture at lower resolution; the HUD stays sharp."
+        label(canvas, note, width / 2f, y, size = baseText * 0.7f)
+        y = height - margin - unit * 1.1f
+        val update = FlightSession.update
+        label(canvas, updateText(update), width / 2f, y, size = baseText * 0.7f,
+            color = if (update is UpdateStatus.Available) amberColor else hudColor)
         label(
             canvas,
-            "Tilt to fly · drag the picture to move the camera · Back again to quit.",
-            width / 2f, min(top, height - unit * 2.2f), size = baseText * 0.7f,
-        )
-        label(
-            canvas,
-            "${FlightSession.sim.spec.name} · version ${jetsim.app.BuildConfig.VERSION_NAME}",
+            "${FlightSession.sim.spec.name} · version ${BuildConfig.VERSION_NAME}",
             width / 2f, height - margin, size = baseText * 0.7f,
         )
+    }
+
+    private fun mainEntries(t: Telemetry): List<Entry> {
+        val e = mutableListOf<Entry>()
+        if (!t.crashed) e += Entry("Resume") { FlightSession.paused = false }
+        for (s in StartPoint.entries) e += Entry(s.label) { applyStart(s) }
+        e += Entry("Centre the tilt here") { tilt.calibrate() }
+        e += Entry("Settings") { page = Page.SETTINGS }
+        val update = FlightSession.update
+        if (update is UpdateStatus.Available) {
+            e += Entry("Download ${update.release.name}", highlight = true) { host.openLink(update.release.apkUrl) }
+        }
+        return e
+    }
+
+    private fun settingsEntries(): List<Entry> {
+        val s = settings
+        return listOf(
+            Entry(if (s.touchStick) "Controls: touch stick" else "Controls: tilt") { change(s.copy(touchStick = !s.touchStick)) },
+            Entry(if (s.invertPitch) "Pitch: inverted" else "Pitch: normal") { change(s.copy(invertPitch = !s.invertPitch)) },
+            Entry("Tilt sensitivity: ${s.tiltSensitivity.label}") { change(s.copy(tiltSensitivity = s.tiltSensitivity.next())) },
+            Entry("Graphics: ${s.graphics.label}") { change(s.copy(graphics = s.graphics.next())) },
+            Entry("Units: ${s.units.label}") { change(s.copy(units = s.units.next())) },
+            Entry(if (s.showFrameRate) "Frame rate: shown" else "Frame rate: hidden") { change(s.copy(showFrameRate = !s.showFrameRate)) },
+            Entry(if (s.checkForUpdates) "Update check at start: on" else "Update check at start: off") {
+                val on = !s.checkForUpdates
+                change(s.copy(checkForUpdates = on))
+                if (on) host.checkForUpdates()
+                else if (FlightSession.update !is UpdateStatus.Available) FlightSession.update = UpdateStatus.Off
+            },
+            Entry("Check for updates now") { host.checkForUpdates() },
+            Entry("Reset all camera views") {
+                FlightSession.camAdjust = emptyMap()
+                val editor = prefs.edit()
+                for (v in CameraView.entries) editor.remove("cam.${v.name}")
+                editor.apply()
+            },
+            Entry("Back") { page = Page.MAIN },
+        )
+    }
+
+    private fun updateText(u: UpdateStatus): String = when (u) {
+        UpdateStatus.Checking -> "Checking for a newer version…"
+        UpdateStatus.Off -> "The update check is off (Settings)."
+        UpdateStatus.UpToDate -> "This is the newest version."
+        is UpdateStatus.Available -> "${u.release.name} is out: tap Download, then open the file to install it."
+        is UpdateStatus.Unavailable -> u.reason
+    }
+
+    private companion object {
+        const val KMH_PER_KT = 1.852
+        const val M_PER_FT = 0.3048
     }
 }

@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Only for the update check, which asks GitHub whether a newer release exists. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <!-- The renderer needs OpenGL ES 3.0 (every phone since about 2014). -->
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
     <!-- Tilt control uses this; without it the touch stick still works. -->
