@@ -455,7 +455,8 @@ class FlightSim(val spec: AircraftSpec) {
         val airborne = !wheelsLoaded
 
         // Pitch
-        val gLimitedRate = spec.maxLoadFactor * G / max(v, 1.0)
+        // In a pull, load factor is about 1 + pitch rate x speed / g, so the rate allows for the 1 g already there.
+        val gLimitedRate = (spec.maxLoadFactor - 1.0) * G / max(v, 1.0)
         val maxQ = min(spec.maxPitchRate, gLimitedRate)
         val qCmd = input.pitch * maxQ
         val kp = 0.45 * gainScale

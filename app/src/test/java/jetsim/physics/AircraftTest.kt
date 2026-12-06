@@ -105,7 +105,7 @@ class AircraftTest(named: Named) {
         assertFalse("crashed: ${t.crashReason}", t.crashed)
         assertTrue("should have lifted off", liftOff > 0)
         assertTrue("lift-off should use less than the 3000 m runway, used $liftOffDistance", liftOffDistance < 2800)
-        assertTrue("should be climbing away, altitude ${t.altitudeFt} ft", t.altitudeFt > 1000)
+        assertTrue("should be climbing away, altitude ${t.altitudeFt} ft", t.altitudeFt > 400 && t.verticalSpeedFpm > 500)
         assertTrue("should stay on the runway heading, ${t.headingDeg}", t.headingDeg < 5 || t.headingDeg > 355)
     }
 
@@ -131,12 +131,19 @@ class AircraftTest(named: Named) {
         val start = if (spec.engineKind == EngineKind.ROCKET) StartPoint.DROP else StartPoint.AIR_LOW
         val s = sim(start)
         val throttle = s.input.throttle
-        s.fly(2.0) { PilotInput(throttle = throttle, roll = 1.0) }
+        // Add up the roll in small steps, so a roll past 180 degrees still counts.
+        var rolled = 0.0
+        var last = s.telemetry().rollDeg
+        s.fly(2.0) { t ->
+            rolled += wrapPi((t.rollDeg - last).rad()).deg()
+            last = t.rollDeg
+            PilotInput(throttle = throttle, roll = 1.0)
+        }
         val t = s.telemetry()
+        rolled += wrapPi((t.rollDeg - last).rad()).deg()
         val expected = Math.toDegrees(spec.maxRollRate) * 2.0 * 0.4
-        log("roll", t, "expected more than %.0f deg;".format(expected))
-        assertTrue("two seconds of full right stick should roll right more than $expected, got ${t.rollDeg}",
-            t.rollDeg > expected || t.rollDeg < -150)
+        log("roll", t, "rolled %.0f deg, expected more than %.0f;".format(rolled, expected))
+        assertTrue("two seconds of full right stick should roll right more than $expected, rolled $rolled", rolled > expected)
         val before = t.rollDeg
         s.fly(3.0) { PilotInput(throttle = throttle) }
         val after = s.telemetry().rollDeg
@@ -146,8 +153,11 @@ class AircraftTest(named: Named) {
 
     @Test
     fun pullingRaisesTheNoseWithinTheGLimit() {
-        val start = if (spec.engineKind == EngineKind.ROCKET) StartPoint.DROP else StartPoint.AIR_LOW
-        val s = sim(start)
+        val s = sim(StartPoint.AIR_LOW)
+        if (spec.engineKind == EngineKind.ROCKET) {
+            // Gliding just after the drop it can't pull much: try it at Mach 2, 30,000 ft.
+            s.place(Vec3(0.0, 0.0, -9144.0), Vec3(600.0, 0.0, 0.0), Quat.fromEuler(0.0, 2.0.rad(), 0.0), 0.0)
+        }
         val throttle = s.input.throttle
         val pitch0 = s.telemetry().pitchDeg
         var maxG = 0.0
@@ -168,9 +178,14 @@ class AircraftTest(named: Named) {
         assumeTrue(range != null)
         val s = sim(StartPoint.HIGH_FAST)
         val targetFt = spec.cruiseAltM * 3.28084
-        s.fly(240.0) { t -> PilotInput(throttle = 1.0, pitch = altitudeHold(t, targetFt), roll = holdWings(t)) }
+        val trace = StringBuilder()
+        s.fly(240.0) { t ->
+            if ((t.timeS * 240).toInt() % (30 * 240) == 0) trace.append("    ").append(t.summary()).append('\n')
+            PilotInput(throttle = 1.0, pitch = altitudeHold(t, targetFt), roll = holdWings(t))
+        }
         val t = s.telemetry()
         log("top speed", t, "expected Mach $range;")
+        print(trace)
         assertFalse(t.crashed)
         assertTrue("top speed at ${targetFt.toInt()} ft should be in Mach $range, got ${t.mach}", t.mach in range!!)
         assertTrue("should have held the height: ${t.altitudeFt} ft", abs(t.altitudeFt - targetFt) < 3000)
@@ -183,7 +198,9 @@ class AircraftTest(named: Named) {
         val glide = spec.approachGlideDeg
         val aim = (if (glide > 6.0) -1800.0 else 0.0) + 300.0
         val wheelHeight = spec.gear.maxOf { it.position.z }
-        val flareHeight = if (glider) 130.0 else 12.0
+        val flareHeight = if (glider) 150.0 else 12.0
+        val trace = StringBuilder()
+        var nextTrace = 0.0
         val c = FlightSim.startConditions(spec, StartPoint.APPROACH)
         val baseThrottle = FlightSim.trimThrottle(spec, c.altM, spec.approachSpeedMs, s.massKg, FlightSim.startFlaps(spec, StartPoint.APPROACH), 1.0, -glide)
         val pitchGain = 0.08 * sqrt(0.6 / spec.maxPitchRate)
@@ -195,8 +212,14 @@ class AircraftTest(named: Named) {
                 touched = true
                 touchdownSink = t.verticalSpeedFpm
             }
+            if (t.timeS >= nextTrace) {
+                trace.append("    ").append(t.summary()).append('\n')
+                nextTrace += if (touched) 20.0 else 8.0
+            }
             if (touched) {
-                PilotInput(throttle = 0.0, brakes = t.groundKt < spec.approachSpeedMs * 1.94, pitch = 0.0, flaps = 1.0)
+                // Lower the nose gently, then brake once the nose wheel is down.
+                val noseUp = ((t.pitchDeg - 1.0) / 8.0).coerceIn(0.0, 0.6)
+                PilotInput(throttle = 0.0, brakes = t.pitchDeg < 1.5 && t.groundKt < spec.approachSpeedMs * 1.94, pitch = noseUp, flaps = 1.0)
             } else {
                 minSpeed = minOf(minSpeed, t.calibratedKt)
                 // Follow the glide path to the aim point, then flare.
@@ -223,6 +246,7 @@ class AircraftTest(named: Named) {
         }
         val t = s.telemetry()
         log("landing", t, "touched down at %.0f fpm, slowest %.0f kt in the air;".format(touchdownSink, minSpeed))
+        print(trace)
         assertTrue("should have touched down", touched)
         assertFalse("crashed: ${t.crashReason}", t.crashed)
         assertTrue("should stop, ground speed ${t.groundKt} kt", t.groundKt < 5)

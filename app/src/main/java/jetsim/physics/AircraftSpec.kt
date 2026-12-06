@@ -360,11 +360,11 @@ object Aircraft {
         elevatorMax = 20.0.rad(), aileronMax = 20.0.rad(), rudderMax = 20.0.rad(),
         engineCount = 2,
         thrustIdleN = 12000.0, thrustDryN = 222000.0, thrustWetN = 290000.0,
-        ramCurve = doubleArrayOf(1.0, 1.05, 1.2, 1.6, 2.3, 3.3, 4.6, 4.3, 2.2),
+        ramCurve = doubleArrayOf(1.0, 1.05, 1.2, 1.6, 2.3, 3.3, 4.6, 3.4, 1.5),
         spoolSeconds = 3.0, tsfcDry = 2.7e-5, tsfcWet = 6.2e-5,
         maxPitchRate = 0.3, maxRollRate = 1.4, maxLoadFactor = 3.0, maxMach = 3.3,
         gear = listOf(
-            GearLeg(Vec3(9.0, 0.0, 2.5), 4.5e5, 5.5e4, 0.4, steerable = true),
+            GearLeg(Vec3(9.0, 0.0, 2.5), 7.0e5, 7.0e4, 0.45, steerable = true),
             GearLeg(Vec3(-2.0, -2.5, 2.5), 2.0e6, 2.4e5, 0.45, steerable = false),
             GearLeg(Vec3(-2.0, 2.5, 2.5), 2.0e6, 2.4e5, 0.45, steerable = false),
         ),
@@ -399,16 +399,16 @@ object Aircraft {
         emptyMassKg = 83000.0, fuelCapacityKg = 80000.0,
         ixx = 1.4e7, iyy = 1.9e7, izz = 3.2e7,
         cl0 = 0.45, clAlpha = 5.0, alphaStallRad = 14.0.rad(), flatPlateCl = 1.0,
-        cd0 = 0.018, inducedK = 0.046, machCritical = 0.78, waveDragPeak = 0.05,
+        cd0 = 0.018, inducedK = 0.046, machCritical = 0.74, waveDragPeak = 0.10,
         gearDragCd = 0.02, brakeDragCd = 0.04,
-        flapCl = 0.6, flapCd = 0.05, flapCm = -0.06,
+        flapCl = 0.8, flapCd = 0.05, flapCm = -0.03,
         cyBeta = -0.8, clBeta = -0.08, clP = -0.45, clR = 0.08, clDa = 0.05, clDr = 0.005,
-        cm0 = -0.04, cmAlpha = -0.5, cmQ = -15.0, cmDe = -1.0,
+        cm0 = 0.0, cmAlpha = -0.5, cmQ = -15.0, cmDe = -1.0,
         cnBeta = 0.11, cnR = -0.18, cnP = -0.03, cnDa = 0.0, cnDr = 0.06,
         elevatorMax = 20.0.rad(), aileronMax = 25.0.rad(), rudderMax = 20.0.rad(),
         engineCount = 8,
         thrustIdleN = 25000.0, thrustDryN = 608000.0, thrustWetN = 608000.0,
-        ramA = 0.1, ramB = -0.15, spoolSeconds = 5.0, tsfcDry = 1.6e-5, tsfcWet = 1.6e-5,
+        ramA = 0.0, ramB = -0.3, spoolSeconds = 5.0, tsfcDry = 1.6e-5, tsfcWet = 1.6e-5,
         maxPitchRate = 0.15, maxRollRate = 0.45, maxLoadFactor = 2.0, maxMach = 0.9,
         gear = listOf(
             GearLeg(Vec3(8.5, -1.4, 3.0), 2.1e6, 2.6e5, 0.5, steerable = true),
@@ -429,11 +429,12 @@ object Aircraft {
         ),
         cockpit = Vec3(19.6, -0.55, -1.65),
         nozzles = listOf(
-            Vec3(-1.0, -13.5, 2.0), Vec3(-1.0, 13.5, 2.0), Vec3(2.8, -7.2, 2.0), Vec3(2.8, 7.2, 2.0),
+            Vec3(-2.1, -13.5, 2.0), Vec3(-2.1, 13.5, 2.0), Vec3(1.5, -7.2, 2.0), Vec3(1.5, 7.2, 2.0),
         ),
         wingtip = Vec3(-11.0, 28.2, 0.2),
         starts = JET_STARTS, cruiseAltM = 10668.0, cruiseMach = 0.78,
-        rotateSpeedMs = 999.0, climbPitchDeg = 5.0, approachSpeedMs = 70.0,
+        // "Rotating" only unloads the front wheels: the tandem gear can't tip the nose up much.
+        rotateSpeedMs = 72.0, climbPitchDeg = 5.0, approachSpeedMs = 70.0,
         lengthM = 48.5,
     )
 
@@ -482,8 +483,8 @@ object Aircraft {
         wingtip = Vec3(-2.9, 3.4, 0.2),
         starts = listOf(StartPoint.DROP, StartPoint.HIGH_FAST, StartPoint.APPROACH),
         cruiseAltM = 61000.0, cruiseMach = 5.0,
-        rotateSpeedMs = 999.0, climbPitchDeg = 0.0, approachSpeedMs = 120.0,
-        approachGlideDeg = 12.0, approachFuelFraction = 0.0,
+        rotateSpeedMs = 999.0, climbPitchDeg = 0.0, approachSpeedMs = 130.0,
+        approachGlideDeg = 18.0, approachFuelFraction = 0.0,
         lengthM = 15.5,
     )
 
