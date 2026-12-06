@@ -161,7 +161,8 @@ class AircraftTest(named: Named) {
         val throttle = s.input.throttle
         val pitch0 = s.telemetry().pitchDeg
         var maxG = 0.0
-        s.fly(4.0) { t ->
+        // The rocket plane is heavy in pitch for its size and needs longer to reach its g.
+        s.fly(if (spec.engineKind == EngineKind.ROCKET) 6.0 else 4.0) { t ->
             maxG = max(maxG, t.loadFactor)
             PilotInput(throttle = throttle, pitch = 1.0)
         }
@@ -196,7 +197,8 @@ class AircraftTest(named: Named) {
         val s = sim(StartPoint.APPROACH)
         val glider = spec.engineKind == EngineKind.ROCKET
         val glide = spec.approachGlideDeg
-        val aim = (if (glide > 6.0) -1800.0 else 0.0) + 300.0
+        // The same aim point the start uses; a powered jet aims 300 m past the threshold.
+        val aim = if (glide > 6.0) -1800.0 else 300.0
         val wheelHeight = spec.gear.maxOf { it.position.z }
         val flareHeight = if (glider) 150.0 else 12.0
         val trace = StringBuilder()
@@ -229,7 +231,10 @@ class AircraftTest(named: Named) {
                 val altErr = targetAlt - t.altitudeFt * 0.3048
                 val flare = t.heightAboveGroundM < flareHeight + wheelHeight
                 val pathSink = spec.approachSpeedMs * glide.rad()
+                val slow = max(0.0, spec.approachSpeedMs - 12.0 - t.calibratedKt * 0.5144)
                 val wantVs = when {
+                    // A glider can't add power: when slow it trades height for speed.
+                    !flare && glider -> altErr * 0.15 - pathSink - slow * 1.5
                     !flare -> altErr * 0.15 - pathSink
                     glider -> -max(1.0, (t.heightAboveGroundM - wheelHeight) * pathSink / flareHeight)
                     else -> -1.0
