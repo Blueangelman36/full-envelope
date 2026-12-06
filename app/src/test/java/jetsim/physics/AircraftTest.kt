@@ -240,7 +240,12 @@ class AircraftTest(named: Named) {
                     else -> -1.0
                 }
                 val vs = t.verticalSpeedFpm / 196.85
-                val pitch = ((wantVs - vs) * pitchGain).coerceIn(-0.8, 0.8)
+                val pitch = if (glider) {
+                    // Steep and fast: fly the flight-path angle that gives the wanted sink.
+                    val speed = max(t.trueKt * 0.5144, 30.0)
+                    val gamma = Math.toDegrees(kotlin.math.asin((wantVs / speed).coerceIn(-0.9, 0.3)))
+                    holdPitch(t, gamma + t.alphaDeg).coerceIn(-0.8, 0.8)
+                } else ((wantVs - vs) * pitchGain).coerceIn(-0.8, 0.8)
                 val speedErr = spec.approachSpeedMs - t.calibratedKt * 0.5144
                 val throttle = if (glider) 0.0 else (baseThrottle + speedErr * 0.05).coerceIn(0.05, 0.84)
                 PilotInput(
