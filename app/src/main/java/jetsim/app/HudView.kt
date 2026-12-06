@@ -13,6 +13,9 @@ import android.os.Build
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
+import jetsim.physics.Aircraft
+import jetsim.physics.AircraftSpec
+import jetsim.physics.EngineKind
 import jetsim.physics.FlightSim
 import jetsim.physics.PilotInput
 import jetsim.physics.StartPoint
@@ -46,7 +49,7 @@ class HudView(
 ) : View(context) {
 
     private enum class Action { GEAR, FLAPS, BRAKE, SPEEDBRAKE, VIEW, MENU }
-    private enum class Page { MAIN, SETTINGS }
+    private enum class Page { MAIN, SETTINGS, AIRCRAFT }
     private class Button(val action: Action, val rect: RectF)
     private class MenuItem(val label: String, val rect: RectF, val onTap: () -> Unit)
     private class Entry(val label: String, val highlight: Boolean = false, val onTap: () -> Unit)
@@ -120,6 +123,9 @@ class HudView(
         }
         FlightSession.camAdjust = saved
         hintUntil = System.currentTimeMillis() + 6000
+        // At the very start of a flight, set the controls for the aircraft's first start point
+        // (a rocket plane begins in the air, a bomber with its flaps out).
+        if (FlightSession.resetCount == 0 && FlightSession.telemetry.timeS < 0.5) setControlsFor(FlightSession.sim.spec, FlightSession.sim.spec.starts.first())
     }
 
     override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
@@ -157,16 +163,31 @@ class HudView(
         buttons += Button(Action.MENU, RectF(right - bw, margin, right, margin + bh * 0.9f))
     }
 
-    private fun applyStart(start: StartPoint) {
-        val spec = FlightSession.sim.spec
+    private fun setControlsFor(spec: AircraftSpec, start: StartPoint) {
         throttle = FlightSim.startThrottle(spec, start)
         brakes = start.brakes
         speedBrake = false
         flaps = FlightSim.startFlaps(spec, start)
+    }
+
+    private fun applyStart(start: StartPoint) {
+        setControlsFor(FlightSession.sim.spec, start)
         tilt.calibrate()
         FlightSession.commands += Command.Reset(start)
         FlightSession.paused = false
         crashMenuShown = false
+    }
+
+    /** Switches to another aircraft, at its first start point, and remembers the choice. */
+    private fun selectAircraft(spec: AircraftSpec) {
+        change(settings.copy(aircraft = spec.id))
+        val start = spec.starts.first()
+        setControlsFor(spec, start)
+        tilt.calibrate()
+        FlightSession.commands += Command.SelectAircraft(spec.id, start)
+        FlightSession.paused = false
+        crashMenuShown = false
+        page = Page.MAIN
     }
 
     // ---- Input ------------------------------------------------------------------------
@@ -313,13 +334,13 @@ class HudView(
     private fun press(a: Action) {
         when (a) {
             Action.GEAR -> FlightSession.commands += Command.ToggleGear
-            Action.FLAPS -> flaps = when {
+            Action.FLAPS -> if (FlightSession.sim.spec.hasFlaps) flaps = when {
                 flaps < 0.25 -> 0.5
                 flaps < 0.75 -> 1.0
                 else -> 0.0
             }
             Action.BRAKE -> brakes = !brakes
-            Action.SPEEDBRAKE -> speedBrake = !speedBrake
+            Action.SPEEDBRAKE -> if (FlightSession.sim.spec.hasSpeedBrake) speedBrake = !speedBrake
             Action.VIEW -> {
                 val all = CameraView.entries
                 FlightSession.view = all[(FlightSession.view.ordinal + 1) % all.size]
@@ -338,7 +359,7 @@ class HudView(
     fun onBack() {
         when {
             !FlightSession.paused -> openMenu()
-            page == Page.SETTINGS -> page = Page.MAIN
+            page != Page.MAIN -> page = Page.MAIN
             else -> host.exit()
         }
     }
@@ -545,9 +566,14 @@ class HudView(
         if (t.stallWarning && flash) warnings += "STALL" to warnColor
         val sinkMs = -t.verticalSpeedFpm / 196.85
         if (!t.onGround && sinkMs > 5 && t.heightAboveGroundM / sinkMs < 8 && flash) warnings += "PULL UP" to warnColor
-        if (t.loadFactor > FlightSession.sim.spec.maxLoadFactor) warnings += "OVER-G" to warnColor
-        if (t.flameout) warnings += "FLAMEOUT" to warnColor
+        val spec = FlightSession.sim.spec
+        if (t.loadFactor > spec.maxLoadFactor) warnings += "OVER-G" to warnColor
+        if (t.mach > spec.maxMach && flash) warnings += "OVERSPEED" to warnColor
+        if (spec.engineKind == EngineKind.ROCKET) {
+            if (t.fuelKg <= 0.0 && t.timeS < 30.0 && !t.onGround) warnings += "GLIDING" to amberColor
+        } else if (t.flameout) warnings += "FLAMEOUT" to warnColor
         else if (t.fuelKg < t.fuelCapacityKg * 0.15) warnings += "FUEL LOW" to amberColor
+        if (t.reactionControl) warnings += "RCS" to amberColor
         if (t.gearPosition < 1.0 && t.heightAboveGroundM < 300 && t.calibratedKt < 200 && !t.onGround) warnings += "GEAR UP" to amberColor
         if (t.brakes) warnings += "BRAKES" to amberColor
         if (t.speedBrake) warnings += "SPEED BRAKE" to amberColor
@@ -562,9 +588,17 @@ class HudView(
         val r = throttleRect
         fill.color = Color.argb(110, 0, 0, 0)
         canvas.drawRoundRect(r, unit * 0.4f, unit * 0.4f, fill)
-        val abY = r.bottom - r.height() * PilotInput.AFTERBURNER_START.toFloat()
-        fill.color = Color.argb(90, 255, 140, 40)
-        canvas.drawRect(r.left, r.top, r.right, abY, fill)
+        val spec = FlightSession.sim.spec
+        val rocket = spec.engineKind == EngineKind.ROCKET
+        if (spec.hasAfterburner) {
+            val abY = r.bottom - r.height() * PilotInput.AFTERBURNER_START.toFloat()
+            fill.color = Color.argb(90, 255, 140, 40)
+            canvas.drawRect(r.left, r.top, r.right, abY, fill)
+        } else if (rocket) {
+            // The bottom 5% is "off"; above it the rocket burns from its lowest setting to full.
+            fill.color = Color.argb(90, 255, 140, 40)
+            canvas.drawRect(r.left, r.top, r.right, r.bottom - r.height() * 0.05f, fill)
+        }
         val levelY = r.bottom - r.height() * throttle.toFloat()
         fill.color = Color.argb(120, 108, 255, 138)
         canvas.drawRect(r.left, levelY, r.right, r.bottom, fill)
@@ -572,13 +606,32 @@ class HudView(
         canvas.drawRoundRect(r, unit * 0.4f, unit * 0.4f, line)
         canvas.drawLine(r.left - unit * 0.3f, levelY, r.right + unit * 0.3f, levelY, line)
         val pct = (throttle * 100).roundToInt()
-        val ab = throttle > PilotInput.AFTERBURNER_START
-        label(canvas, if (ab) "AB" else "$pct%", r.centerX(), r.top - unit * 0.5f, color = if (ab) amberColor else hudColor)
-        label(canvas, "FUEL %d".format(t.fuelKg.roundToInt()), r.left, r.bottom + unit * 1.0f, align = Paint.Align.LEFT, size = baseText * 0.75f)
+        when {
+            rocket -> {
+                val lit = throttle >= 0.05 && t.fuelKg > 0
+                label(canvas, if (lit) "$pct%" else "OFF", r.centerX(), r.top - unit * 0.5f, color = if (lit) amberColor else hudColor)
+                val burn = if (t.enduranceS.isFinite()) "BURN %d s".format(t.enduranceS.roundToInt()) else "PROP %d".format(t.fuelKg.roundToInt())
+                label(canvas, burn, r.left, r.bottom + unit * 1.0f, align = Paint.Align.LEFT, size = baseText * 0.75f)
+            }
+            else -> {
+                val ab = throttle > PilotInput.AFTERBURNER_START
+                val top = if (spec.hasAfterburner) "AB" else "MAX"
+                label(canvas, if (ab) top else "$pct%", r.centerX(), r.top - unit * 0.5f, color = if (ab && spec.hasAfterburner) amberColor else hudColor)
+                label(canvas, "FUEL %d".format(t.fuelKg.roundToInt()), r.left, r.bottom + unit * 1.0f, align = Paint.Align.LEFT, size = baseText * 0.75f)
+            }
+        }
+        val sweep = spec.sweep
+        if (sweep != null) {
+            val deg = sweep.forwardDeg + (sweep.aftDeg - sweep.forwardDeg) * t.wingSweep
+            label(canvas, "WING %d°".format(deg.roundToInt()), r.left, r.bottom + unit * 2.1f, align = Paint.Align.LEFT, size = baseText * 0.75f)
+        }
     }
 
     private fun drawButtons(canvas: Canvas, t: Telemetry) {
+        val spec = FlightSession.sim.spec
         for (b in buttons) {
+            // Buttons for things this aircraft doesn't have are drawn faded and do nothing.
+            val absent = (b.action == Action.FLAPS && !spec.hasFlaps) || (b.action == Action.SPEEDBRAKE && !spec.hasSpeedBrake)
             val (title, active) = when (b.action) {
                 Action.GEAR -> when {
                     t.gearPosition >= 1.0 -> "GEAR DN"
@@ -595,12 +648,15 @@ class HudView(
                 Action.VIEW -> FlightSession.view.label.uppercase() to false
                 Action.MENU -> "MENU" to false
             }
-            fill.color = if (active) Color.argb(150, 40, 110, 60) else Color.argb(110, 0, 0, 0)
+            fill.color = if (active && !absent) Color.argb(150, 40, 110, 60) else Color.argb(110, 0, 0, 0)
             canvas.drawRoundRect(b.rect, unit * 0.4f, unit * 0.4f, fill)
-            line.color = hudColor
+            val c = if (absent) Color.argb(90, 108, 255, 138) else hudColor
+            line.color = c
             canvas.drawRoundRect(b.rect, unit * 0.4f, unit * 0.4f, line)
-            label(canvas, title, b.rect.centerX(), b.rect.centerY() + unit * 0.3f, size = baseText * 0.85f)
+            label(canvas, if (absent && b.action == Action.FLAPS) "NO FLAPS" else if (absent) "NO SPD BRK" else title,
+                b.rect.centerX(), b.rect.centerY() + unit * 0.3f, color = c, size = baseText * 0.85f)
         }
+        line.color = hudColor
         if (!settings.touchStick && !tilt.available) {
             label(canvas, "No tilt sensor: switch to touch stick in MENU", width / 2f, height * 0.9f, color = amberColor)
         }
@@ -630,12 +686,17 @@ class HudView(
 
         val title = when {
             page == Page.SETTINGS -> "SETTINGS"
+            page == Page.AIRCRAFT -> "AIRCRAFT"
             t.crashed -> "CRASHED: ${t.crashReason}"
             else -> "PAUSED"
         }
         label(canvas, title, width / 2f, margin + unit * 1.6f, color = if (t.crashed && page == Page.MAIN) warnColor else hudColor, size = baseText * 1.3f)
 
-        val entries = if (page == Page.MAIN) mainEntries(t) else settingsEntries()
+        val entries = when (page) {
+            Page.MAIN -> mainEntries(t)
+            Page.SETTINGS -> settingsEntries()
+            Page.AIRCRAFT -> aircraftEntries()
+        }
         menuItems.clear()
         val colW = min(width * 0.42f, unit * 26f)
         val rowH = unit * 1.75f
@@ -658,8 +719,11 @@ class HudView(
         line.color = hudColor
 
         var y = min(top + rows * (rowH + gap) + unit, height - margin - unit * 2.4f)
-        val note = if (page == Page.MAIN) "Tilt to fly · drag the picture to move the camera · Back again to quit."
-        else "Lower graphics draw the 3D picture at lower resolution; the HUD stays sharp."
+        val note = when (page) {
+            Page.MAIN -> "Tilt to fly · drag the picture to move the camera · Back again to quit."
+            Page.SETTINGS -> "Lower graphics draw the 3D picture at lower resolution; the HUD stays sharp."
+            Page.AIRCRAFT -> FlightSession.sim.spec.let { "${it.name}: ${it.description}" }
+        }
         label(canvas, note, width / 2f, y, size = baseText * 0.7f)
         y = height - margin - unit * 1.1f
         val update = FlightSession.update
@@ -677,6 +741,7 @@ class HudView(
         if (!t.crashed) e += Entry("Resume") { FlightSession.paused = false }
         val spec = FlightSession.sim.spec
         for (s in spec.starts) e += Entry(spec.startLabel(s)) { applyStart(s) }
+        e += Entry("Aircraft: ${spec.name}") { page = Page.AIRCRAFT }
         e += Entry("Centre the tilt here") { tilt.calibrate() }
         e += Entry("Settings") { page = Page.SETTINGS }
         val update = FlightSession.update
@@ -684,6 +749,13 @@ class HudView(
             e += Entry("Download ${update.release.name}", highlight = true) { host.openLink(update.release.apkUrl) }
         }
         return e
+    }
+
+    private fun aircraftEntries(): List<Entry> {
+        val current = FlightSession.sim.spec.id
+        return Aircraft.all.map { a ->
+            Entry(a.name, highlight = a.id == current) { if (a.id == current) page = Page.MAIN else selectAircraft(a) }
+        } + Entry("Back") { page = Page.MAIN }
     }
 
     private fun settingsEntries(): List<Entry> {

@@ -24,6 +24,8 @@ data class CamAdjust(val yawDeg: Double = 0.0, val pitchDeg: Double = 0.0, val z
 
 sealed interface Command {
     data class Reset(val start: StartPoint) : Command
+    /** Fly another aircraft (by [AircraftSpec.id]), from [start] or its first start point. */
+    data class SelectAircraft(val id: String, val start: StartPoint? = null) : Command
     data object ToggleGear : Command
 }
 
@@ -34,7 +36,8 @@ sealed interface Command {
  * snapshot. Kept in an object so it outlives the activity being recreated.
  */
 object FlightSession {
-    val sim = FlightSim(Aircraft.stealthFighter)
+    /** Replaced only by the GL thread (on [Command.SelectAircraft]), or before it starts. */
+    @Volatile var sim = FlightSim(Aircraft.stealthFighter)
     val commands = ConcurrentLinkedQueue<Command>()
 
     @Volatile var telemetry: Telemetry = sim.telemetry()

@@ -160,7 +160,10 @@ fun FloatArray.shade(f: Float) = floatArrayOf(this[0] * f, this[1] * f, this[2] 
 /** Which way a part of the aircraft moves, and what moves it; see SceneRenderer.partAngle. */
 enum class PartKind {
     BODY, CANOPY, PILOT, COCKPIT,
+    /** The fuselage around and ahead of the cockpit: left out in the cockpit view, where the camera is inside it. */
+    NOSE,
     STAB, FLAPERON, AILERON, LEADING_EDGE_FLAP, RUDDER, SPEED_BRAKE,
+    FLAP, ELEVON, ELEVATOR, SPOILER, DRAG_RUDDER_UPPER, DRAG_RUDDER_LOWER,
     NOSE_GEAR, MAIN_GEAR, NOSE_DOOR, MAIN_DOOR,
     STROBES, NOZZLE_GLOW,
 }
@@ -168,7 +171,9 @@ enum class PartKind {
 /**
  * A piece of the aircraft model that moves as one: it rotates by an angle about [axis]
  * through [pivot] (body frame). [side] is -1 left, +1 right, 0 centre; [leg] is the
- * landing-gear leg it belongs to, for strut travel.
+ * landing-gear leg it belongs to, for strut travel. [travel] is how far a gear leg or
+ * door turns when fully up (radians). A part on a swing wing also turns about
+ * [swingPivot] (about +z, by side x the sweep) before its own hinge.
  */
 class Part(
     val kind: PartKind,
@@ -177,6 +182,8 @@ class Part(
     val axis: Vec3 = Vec3.Y,
     val side: Double = 0.0,
     val leg: Int = -1,
+    val travel: Double = 0.0,
+    val swingPivot: Vec3? = null,
 )
 
 object Meshes {
@@ -295,11 +302,11 @@ object Meshes {
 
     // ---- Wings, fins and tailplanes as functions of (u spanwise, v chordwise) -------------
 
-    private fun airfoil(v: Double) = 2.6 * sqrt(v.coerceIn(0.0, 1.0)) * (1 - v.coerceIn(0.0, 1.0))
+    internal fun airfoil(v: Double) = 2.6 * sqrt(v.coerceIn(0.0, 1.0)) * (1 - v.coerceIn(0.0, 1.0))
 
-    private fun lerp(a: Vec3, b: Vec3, t: Double) = a + (b - a) * t
+    internal fun lerp(a: Vec3, b: Vec3, t: Double) = a + (b - a) * t
 
-    private class Planform(val rootLe: Vec3, val rootTe: Vec3, val tipLe: Vec3, val tipTe: Vec3, val tRoot: Double, val tTip: Double, val up: Vec3) {
+    internal class Planform(val rootLe: Vec3, val rootTe: Vec3, val tipLe: Vec3, val tipTe: Vec3, val tRoot: Double, val tTip: Double, val up: Vec3) {
         fun at(u: Double, v: Double) = lerp(lerp(rootLe, tipLe, u), lerp(rootTe, tipTe, u), v)
         fun thick(u: Double, v: Double) = (tRoot + (tTip - tRoot) * u) / 2 * airfoil(v)
         /**
@@ -338,7 +345,7 @@ object Meshes {
         0.24, 0.06, Vec3(0.0, 0.0, -1.0),
     )
 
-    private fun MeshBuilder.panelOf(p: Planform, u0: Double, u1: Double, v0: Double, v1: Double, color: FloatArray, nu: Int = 6, nv: Int = 5) =
+    internal fun MeshBuilder.panelOf(p: Planform, u0: Double, u1: Double, v0: Double, v1: Double, color: FloatArray, nu: Int = 6, nv: Int = 5) =
         panel(p::at, p::thick, p.up, u0, u1, v0, v1, color, nu, nv)
 
     /** Wing control surfaces: where they are on the planform (u0, u1, v0, v1). */
@@ -515,13 +522,13 @@ object Meshes {
                 m.cylinder(axle + Vec3(0.0, -0.11, 0.0), axle + Vec3(0.0, 0.11, 0.0), r, tyre, 14)
                 m.cylinder(axle + Vec3(0.0, -0.115, 0.0), axle + Vec3(0.0, 0.115, 0.0), 0.15, hub, 10)
                 m.box(Vec3(p.x + 0.12, 0.0, axle.z - 0.7), Vec3(0.03, 0.06, 0.04), white)
-                parts += Part(PartKind.NOSE_GEAR, m.build(), pivot, Vec3.Y, 0.0, i)
+                parts += Part(PartKind.NOSE_GEAR, m.build(), pivot, Vec3.Y, 0.0, i, travel = Math.toRadians(95.0))
                 // Two doors, hinged along the bay's sides.
                 for (side in listOf(-1.0, 1.0)) {
                     val d = MeshBuilder()
                     fun q(x: Double, y: Double) = Vec3(x, y, bellyZ(x, y) + 0.025)
                     d.quad(q(6.4, side * 0.30), q(4.6, side * 0.30), q(4.6, side * 0.01), q(6.4, side * 0.01), skin)
-                    parts += Part(PartKind.NOSE_DOOR, d.build(), Vec3(5.5, side * 0.30, bellyZ(5.5, 0.3) + 0.025), Vec3.X, side)
+                    parts += Part(PartKind.NOSE_DOOR, d.build(), Vec3(5.5, side * 0.30, bellyZ(5.5, 0.3) + 0.025), Vec3.X, side, travel = -side * Math.toRadians(85.0))
                 }
             } else {
                 val side = if (p.y < 0) -1.0 else 1.0
@@ -534,11 +541,11 @@ object Meshes {
                 m.cylinder(Vec3(p.x, p.y, axle.z - 0.75), Vec3(p.x, p.y - side * 0.55, 0.68), 0.04, strut)
                 m.cylinder(axle + Vec3(0.0, -0.14, 0.0), axle + Vec3(0.0, 0.14, 0.0), r, tyre, 16)
                 m.cylinder(axle + Vec3(0.0, -0.145, 0.0), axle + Vec3(0.0, 0.145, 0.0), 0.22, hub, 10)
-                parts += Part(PartKind.MAIN_GEAR, m.build(), pivot, Vec3.X, side, i)
+                parts += Part(PartKind.MAIN_GEAR, m.build(), pivot, Vec3.X, side, i, travel = side * Math.toRadians(90.0))
                 val d = MeshBuilder()
                 fun q(x: Double, y: Double) = Vec3(x, y, bellyZ(x, y) + 0.025)
                 d.quad(q(0.1, side * 1.75), q(-2.5, side * 1.75), q(-2.5, side * 0.36), q(0.1, side * 0.36), skin)
-                parts += Part(PartKind.MAIN_DOOR, d.build(), Vec3(-1.2, side * 1.75, bellyZ(-1.2, 1.75) + 0.025), Vec3.X, side)
+                parts += Part(PartKind.MAIN_DOOR, d.build(), Vec3(-1.2, side * 1.75, bellyZ(-1.2, 1.75) + 0.025), Vec3.X, side, travel = -side * Math.toRadians(85.0))
             }
         }
 

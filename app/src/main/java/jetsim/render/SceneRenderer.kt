@@ -7,6 +7,10 @@ import jetsim.app.CameraView
 import jetsim.app.Command
 import jetsim.app.FlightSession
 import jetsim.app.Graphics
+import jetsim.physics.Aircraft
+import jetsim.physics.AircraftSpec
+import jetsim.physics.EngineKind
+import jetsim.physics.FlightSim
 import jetsim.physics.Quat
 import jetsim.physics.Telemetry
 import jetsim.physics.Terrain
@@ -46,7 +50,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
             val l = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
             floatArrayOf(v[0] / l, v[1] / l, v[2] / l)
         }
-        private const val TRAIL_FLOATS = 60000
+        private const val TRAIL_FLOATS = 120000
         private const val FOG_DENSITY = 3.5e-5f
         private const val EARTH_RADIUS = 6371000.0
 
@@ -54,7 +58,10 @@ class SceneRenderer : GLSurfaceView.Renderer {
         private const val GRID_N = 32
         private const val GRID_HOLE = 14
         private const val GRID_S0 = 8.0
-        private const val GRID_LEVELS = 12
+        /** Enough grids to reach the horizon from a rocket plane's 100 km. */
+        private const val GRID_LEVELS = 14
+        /** The ground and sky reach at least this far (metres); further when the horizon does. */
+        private const val MIN_REACH = 500000.0
 
         /** Default chase camera: 30.8 m from the jet, 13 degrees above its tail. */
         private const val CHASE_DISTANCE = 30.8
@@ -76,7 +83,11 @@ class SceneRenderer : GLSurfaceView.Renderer {
     private lateinit var sceneryMesh: Gl.Mesh
     private lateinit var cloudMesh: Gl.Mesh
     private lateinit var trailMesh: Gl.DynamicMesh
+    /** Each aircraft's model and its GL meshes, made the first time it is drawn. */
+    private val models = HashMap<String, Pair<AircraftModel, List<Pair<Part, Gl.Mesh>>>>()
+    private lateinit var model3d: AircraftModel
     private lateinit var parts: List<Pair<Part, Gl.Mesh>>
+    private var sweepRad = 0.0
     private var stencil = false
 
     private val trails = Trails()
@@ -126,7 +137,8 @@ class SceneRenderer : GLSurfaceView.Renderer {
         sceneryMesh = Gl.Mesh(Meshes.scenery(), lit)
         cloudMesh = Gl.Mesh(Meshes.cloudTile(), intArrayOf(3, 2, 2))
         trailMesh = Gl.DynamicMesh(TRAIL_FLOATS, intArrayOf(3, 2))
-        parts = Meshes.fighterParts(FlightSession.sim.spec).map { it to Gl.Mesh(it.mesh, lit) }
+        models.clear()   // a new GL context: the old meshes are gone
+        useModel(FlightSession.sim.spec)
 
         val bits = IntArray(1)
         GLES30.glGetIntegerv(GLES30.GL_STENCIL_BITS, bits, 0)
@@ -153,19 +165,24 @@ class SceneRenderer : GLSurfaceView.Renderer {
             rateFrames = 0
         }
 
-        val sim = FlightSession.sim
         while (true) {
             when (val c = FlightSession.commands.poll() ?: break) {
                 is Command.Reset -> {
-                    sim.reset(c.start)
-                    chaseAttitude = sim.attitude
-                    flybyEye = null
-                    trails.clear()
-                    FlightSession.resetCount++
+                    FlightSession.sim.reset(c.start)
+                    restarted()
                 }
-                Command.ToggleGear -> sim.toggleGear()
+                is Command.SelectAircraft -> {
+                    val spec = Aircraft.byId(c.id)
+                    if (spec.id != FlightSession.sim.spec.id) {
+                        FlightSession.sim = FlightSim(spec).also { it.reset(c.start ?: spec.starts.first()) }
+                        restarted()
+                    }
+                }
+                Command.ToggleGear -> FlightSession.sim.toggleGear()
             }
         }
+        val sim = FlightSession.sim
+        if (sim.spec.id != currentModelId) useModel(sim.spec)
         sim.setInput(FlightSession.input)
         if (!FlightSession.paused) sim.advance(dt)
         val t = sim.telemetry()
@@ -173,6 +190,26 @@ class SceneRenderer : GLSurfaceView.Renderer {
         trails.update(t, sim.spec)
 
         draw(t, dt)
+    }
+
+    private var currentModelId = ""
+
+    private fun useModel(spec: AircraftSpec) {
+        val lit = intArrayOf(3, 3, 4)
+        val (m, meshes) = models.getOrPut(spec.id) {
+            val m = AircraftModels.build(spec)
+            m to m.parts.filter { it.mesh.isNotEmpty() }.map { it to Gl.Mesh(it.mesh, lit) }
+        }
+        model3d = m
+        parts = meshes
+        currentModelId = spec.id
+    }
+
+    private fun restarted() {
+        chaseAttitude = FlightSession.sim.attitude
+        flybyEye = null
+        trails.clear()
+        FlightSession.resetCount++
     }
 
     private class Camera(val eye: Vec3, val forward: Vec3, val up: Vec3, val fovDeg: Float, val near: Float)
@@ -186,7 +223,8 @@ class SceneRenderer : GLSurfaceView.Renderer {
             CameraView.CHASE, CameraView.LOCKED -> {
                 // Orbit round the aircraft in its own frame (smoothed for chase, rigid for locked).
                 val frame = if (v == CameraView.CHASE) chaseAttitude else t.attitude
-                val dist = CHASE_DISTANCE * adj.zoom
+                // Further back for a bigger aircraft, so it fills the screen about the same.
+                val dist = CHASE_DISTANCE * adj.zoom * (spec.lengthM / 19.0).coerceIn(0.8, 2.6)
                 val yaw = Math.toRadians(adj.yawDeg)
                 val el = Math.toRadians((CHASE_ELEVATION_DEG + adj.pitchDeg).coerceIn(-75.0, 80.0))
                 val offset = Vec3(-cos(el) * cos(yaw), cos(el) * sin(yaw), -sin(el)) * dist
@@ -212,7 +250,8 @@ class SceneRenderer : GLSurfaceView.Renderer {
                     val heading = if (speed > 5) t.velocity.normalized() else t.attitude.rotate(Vec3.X)
                     val side = (heading cross Vec3.Z).let { if (it.length() < 0.1) Vec3.Y else it.normalized() }
                     val ahead = max(speed * 4.0, 150.0).coerceAtMost(2500.0)
-                    eye = t.position + heading * ahead + side * (25.0 * adj.zoom + 10.0) + Vec3(0.0, 0.0, -8.0)
+                    val size = (spec.lengthM / 19.0).coerceIn(0.8, 2.6)
+                    eye = t.position + heading * ahead + side * ((25.0 * adj.zoom + 10.0) * size) + Vec3(0.0, 0.0, -8.0 * size)
                     flybyEye = eye
                 }
                 val toPlane = t.position - eye
@@ -261,6 +300,8 @@ class SceneRenderer : GLSurfaceView.Renderer {
     private fun draw(t: Telemetry, dt: Double) {
         val cameraView = FlightSession.view
         val cam = camera(t, dt)
+        val spec = FlightSession.sim.spec
+        sweepRad = spec.sweep?.let { Math.toRadians((it.aftDeg - it.forwardDeg) * t.wingSweep) } ?: 0.0
 
         // Never look from underground.
         val groundUnderEye = Terrain.height(cam.eye.y, cam.eye.x)
@@ -268,7 +309,9 @@ class SceneRenderer : GLSurfaceView.Renderer {
         val altitude = -eye.z
         setAtmosphere(altitude)
 
-        Matrix.perspectiveM(proj, 0, cam.fovDeg, width.toFloat() / height, cam.near, 600000f)
+        // Out to the horizon, which is over 1,000 km away from a rocket plane's peak.
+        val reach = max(MIN_REACH, 1.15 * sqrt(2 * EARTH_RADIUS * max(altitude, 0.0)))
+        Matrix.perspectiveM(proj, 0, cam.fovDeg, width.toFloat() / height, cam.near, (reach * 1.2).toFloat())
         val f = toGl(cam.forward)
         val u = toGl(cam.up)
         Matrix.setLookAtM(view, 0, 0f, 0f, 0f, f[0], f[1], f[2], u[0], u[1], u[2])
@@ -293,7 +336,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glDepthFunc(GLES30.GL_LEQUAL)
         GLES30.glDepthMask(true)
-        drawTerrain(eye, altitude - groundUnderEye)
+        drawTerrain(eye, altitude - groundUnderEye, reach)
 
         // 3. Airfield, pulled just in front of the (flat, sea-level) ground it lies on.
         GLES30.glDepthMask(false)
@@ -346,7 +389,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
         drawParts(litProgram, t, rel) { k ->
             when (k) {
                 PartKind.CANOPY, PartKind.NOZZLE_GLOW -> false
-                PartKind.PILOT -> !inCockpit
+                PartKind.PILOT, PartKind.NOSE -> !inCockpit
                 PartKind.COCKPIT -> inCockpit
                 PartKind.STROBES -> strobeOn
                 else -> true
@@ -392,7 +435,6 @@ class SceneRenderer : GLSurfaceView.Renderer {
         }
 
         if (t.afterburner > 0.05 && !t.crashed) {
-            val spec = FlightSession.sim.spec
             GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE)
             GLES30.glUseProgram(litProgram)
             GLES30.glUniform1i(loc(litProgram, "uUnlit"), 1)
@@ -400,8 +442,12 @@ class SceneRenderer : GLSurfaceView.Renderer {
             drawParts(litProgram, t, rel) { it == PartKind.NOZZLE_GLOW }
             GLES30.glUniform1f(loc(litProgram, "uAlpha"), (0.35 + 0.65 * t.afterburner).toFloat())
             val flicker = 1.0 + 0.06 * sin(t.timeS * 47.0)
+            // A rocket's plume balloons out as the air thins.
+            val spread = if (spec.engineKind == EngineKind.ROCKET) 1.0 + 3.0 * smoothstep(15000.0, 60000.0, altitude) else 1.0
+            val length = ((2.0 + 5.0 * t.afterburner) * flicker * model3d.flameLength * (0.6 + 0.4 * spread)).toFloat()
+            val width = (model3d.flameWidth * spread).toFloat()
             if (!inCockpit) for (n in spec.nozzles) {
-                worldModel(rel + t.attitude.rotate(n + Vec3(-0.55, 0.0, 0.0)), t.attitude, ((2.0 + 5.0 * t.afterburner) * flicker).toFloat())
+                worldModel(rel + t.attitude.rotate(n + Vec3(-model3d.flameOffset, 0.0, 0.0)), t.attitude, length, width)
                 setMatrices(litProgram)
                 flameMesh.draw()
             }
@@ -418,7 +464,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
      * High up, the finest grids would be wasted, so they are skipped. With a stencil
      * buffer, each grid draws only where no finer grid already has.
      */
-    private fun drawTerrain(eye: Vec3, heightAboveGround: Double) {
+    private fun drawTerrain(eye: Vec3, heightAboveGround: Double, reach: Double) {
         val east = eye.y
         val south = -eye.x
         val first = if (heightAboveGround < GRID_N * GRID_S0) 0
@@ -432,7 +478,10 @@ class SceneRenderer : GLSurfaceView.Renderer {
             GLES30.glStencilMask(0x7f)
             GLES30.glStencilOp(GLES30.GL_KEEP, GLES30.GL_KEEP, GLES30.GL_REPLACE)
         }
-        for (k in first until GRID_LEVELS) {
+        // Coarse grids are needed only as far as the horizon.
+        var last = first
+        while (last < GRID_LEVELS - 1 && GRID_N * GRID_S0 * (1 shl last) < reach) last++
+        for (k in first..last) {
             val s = GRID_S0 * (1 shl k)
             val cx = round(east / (2 * s)) * 2 * s
             val cz = round(south / (2 * s)) * 2 * s
@@ -443,6 +492,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
             // Finer grids get higher stencil values; a grid draws where the value is not above its own.
             if (stencil) GLES30.glStencilFunc(GLES30.GL_GEQUAL, 127 - k, 0x7f)
             if (k == first) terrainFull.draw() else terrainRing.draw()
+            if (k == last) break
         }
         GLES30.glDisable(GLES30.GL_STENCIL_TEST)
     }
@@ -453,6 +503,16 @@ class SceneRenderer : GLSurfaceView.Renderer {
             if (!include(part.kind)) continue
             val angle = partAngle(part, t) ?: continue
             worldModel(rel, t.attitude)
+            val sp = part.swingPivot
+            if (sp != null && sweepRad != 0.0) {
+                // A swing wing turns back about its pivot, the tip moving aft on each side.
+                Matrix.setIdentityM(local, 0)
+                Matrix.translateM(local, 0, sp.x.toFloat(), sp.y.toFloat(), sp.z.toFloat())
+                Matrix.rotateM(local, 0, Math.toDegrees(part.side * sweepRad).toFloat(), 0f, 0f, 1f)
+                Matrix.translateM(local, 0, -sp.x.toFloat(), -sp.y.toFloat(), -sp.z.toFloat())
+                Matrix.multiplyMM(scratch, 0, model, 0, local, 0)
+                System.arraycopy(scratch, 0, model, 0, 16)
+            }
             val p = part.pivot
             val compression = if (part.leg >= 0) t.strutCompressionM.getOrElse(part.leg) { 0.0 } else 0.0
             if (angle != 0.0 || compression != 0.0) {
@@ -474,18 +534,28 @@ class SceneRenderer : GLSurfaceView.Renderer {
      */
     private fun partAngle(part: Part, t: Telemetry): Double? {
         val side = part.side
+        val spec = FlightSession.sim.spec
         val gearRetract = 1 - smoothstep(0.2, 1.0, t.gearPosition)
         val doors = (t.gearPosition * 5).coerceIn(0.0, 1.0)
+        // How far each wing's spoilers or split rudders open for roll and yaw.
+        val rollShare = (side * t.aileronRad / spec.aileronMax).coerceIn(0.0, 1.0)
+        val yawShare = (side * t.rudderRad / spec.rudderMax).coerceIn(0.0, 1.0)
+        val beak = Math.toRadians(35.0) * max(t.speedBrakePosition, yawShare)
         return when (part.kind) {
             PartKind.STAB -> t.elevatorRad - side * 0.5 * t.aileronRad
             PartKind.FLAPERON -> Math.toRadians(30.0) * t.flapPosition - side * 0.6 * t.aileronRad
             PartKind.AILERON -> -side * t.aileronRad
             PartKind.LEADING_EDGE_FLAP -> -Math.toRadians((t.alphaDeg - 3.0).coerceIn(0.0, 20.0) + 12.0 * t.flapPosition)
+            PartKind.FLAP -> Math.toRadians(30.0) * t.flapPosition
+            PartKind.ELEVON -> t.elevatorRad - side * t.aileronRad
+            PartKind.ELEVATOR -> t.elevatorRad
+            PartKind.SPOILER -> -Math.toRadians(45.0 * rollShare + 40.0 * t.speedBrakePosition).coerceAtMost(Math.toRadians(60.0))
+            PartKind.DRAG_RUDDER_UPPER -> -beak
+            PartKind.DRAG_RUDDER_LOWER -> beak
             PartKind.RUDDER -> -t.rudderRad
             PartKind.SPEED_BRAKE -> -Math.toRadians(55.0) * t.speedBrakePosition
-            PartKind.NOSE_GEAR -> if (t.gearPosition < 0.01) null else Math.toRadians(95.0) * gearRetract
-            PartKind.MAIN_GEAR -> if (t.gearPosition < 0.01) null else side * Math.toRadians(90.0) * gearRetract
-            PartKind.NOSE_DOOR, PartKind.MAIN_DOOR -> -side * Math.toRadians(85.0) * doors
+            PartKind.NOSE_GEAR, PartKind.MAIN_GEAR -> if (t.gearPosition < 0.01) null else part.travel * gearRetract
+            PartKind.NOSE_DOOR, PartKind.MAIN_DOOR -> part.travel * doors
             else -> 0.0
         }
     }
@@ -502,16 +572,17 @@ class SceneRenderer : GLSurfaceView.Renderer {
 
     /**
      * Model matrix: an NED-frame object at [relNed] from the camera, oriented by [q].
-     * [lengthScale] stretches only along the object's own x axis (the flame's length).
+     * [lengthScale] stretches only along the object's own x axis (the flame's length),
+     * [widthScale] across it.
      */
-    private fun worldModel(relNed: Vec3, q: Quat, lengthScale: Float = 1f) {
+    private fun worldModel(relNed: Vec3, q: Quat, lengthScale: Float = 1f, widthScale: Float = 1f) {
         val cx = toGl(q.rotate(Vec3.X))
         val cy = toGl(q.rotate(Vec3.Y))
         val cz = toGl(q.rotate(Vec3.Z))
         val p = toGl(relNed)
         model[0] = cx[0] * lengthScale; model[1] = cx[1] * lengthScale; model[2] = cx[2] * lengthScale; model[3] = 0f
-        model[4] = cy[0]; model[5] = cy[1]; model[6] = cy[2]; model[7] = 0f
-        model[8] = cz[0]; model[9] = cz[1]; model[10] = cz[2]; model[11] = 0f
+        model[4] = cy[0] * widthScale; model[5] = cy[1] * widthScale; model[6] = cy[2] * widthScale; model[7] = 0f
+        model[8] = cz[0] * widthScale; model[9] = cz[1] * widthScale; model[10] = cz[2] * widthScale; model[11] = 0f
         model[12] = p[0]; model[13] = p[1]; model[14] = p[2]; model[15] = 1f
     }
 

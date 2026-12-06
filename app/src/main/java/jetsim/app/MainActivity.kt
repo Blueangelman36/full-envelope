@@ -15,6 +15,8 @@ import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.window.OnBackInvokedDispatcher
+import jetsim.physics.Aircraft
+import jetsim.physics.FlightSim
 import jetsim.render.SceneRenderer
 import javax.microedition.khronos.egl.EGL10
 import javax.microedition.khronos.egl.EGLConfig
@@ -33,6 +35,13 @@ class MainActivity : Activity(), HudHost {
         super.onCreate(savedInstanceState)
         val prefs = getSharedPreferences("settings", MODE_PRIVATE)
         FlightSession.settings = Settings.load(prefs)
+        // On a cold start (nothing flown yet, the GL thread not yet running), begin in the
+        // aircraft flown last time.
+        val last = Aircraft.byId(FlightSession.settings.aircraft)
+        if (FlightSession.resetCount == 0 && FlightSession.telemetry.timeS == 0.0 && FlightSession.sim.spec.id != last.id) {
+            FlightSession.sim = FlightSim(last)
+            FlightSession.telemetry = FlightSession.sim.telemetry()
+        }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= 28) {
             window.attributes.layoutInDisplayCutoutMode =

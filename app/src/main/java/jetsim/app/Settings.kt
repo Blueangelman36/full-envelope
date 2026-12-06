@@ -33,6 +33,8 @@ data class Settings(
     val units: Units = Units.IMPERIAL,
     val showFrameRate: Boolean = false,
     val checkForUpdates: Boolean = true,
+    /** The aircraft flown last ([jetsim.physics.AircraftSpec.id]); an unknown id means the fighter. */
+    val aircraft: String = "asf",
 ) {
     fun save(prefs: SharedPreferences) {
         prefs.edit()
@@ -44,6 +46,7 @@ data class Settings(
             .putString("units", units.name)
             .putBoolean("showFrameRate", showFrameRate)
             .putBoolean("checkForUpdates", checkForUpdates)
+            .putString("aircraft", aircraft)
             .apply()
     }
 
@@ -58,6 +61,7 @@ data class Settings(
                 units = enumOr(prefs.getString("units", null), d.units),
                 showFrameRate = prefs.getBoolean("showFrameRate", d.showFrameRate),
                 checkForUpdates = prefs.getBoolean("checkForUpdates", d.checkForUpdates),
+                aircraft = prefs.getString("aircraft", null) ?: d.aircraft,
             )
         }
 
