@@ -8,12 +8,12 @@ ground to the edge of space. You fly by tilting the phone. Built in the spirit o
 2009-era mobile flight simulators: real physics on a phone, not an arcade game. All art,
 code and aircraft models here are original.
 
-**Status: Phase 1** (2026-12-06). One aircraft (a stealth fighter in the F-22 class) with
-moving control surfaces, gear, flaps and speed brake; an airfield in farmland, with hills,
-lakes and a mountain range; tilt or touch controls, a HUD, five camera views you can move;
-a settings page; and the app tells you when a new version is out. Phase 0's question, can a
-phone fly a physically modelled jet smoothly from the runway to Mach 1.5 at 44,000 ft, has
-been answered yes on the owner's phone. See [the plan](#plan).
+**Status: Phase 2** (2026-12-06). Six aircraft, each with its own flight model and 3D
+model with moving parts: a stealth fighter, a swing-wing bomber, a flying-wing bomber, a
+Mach 3 reconnaissance jet, a heavy bomber and an air-launched rocket plane that reaches the
+edge of space. An airfield in farmland, with hills, lakes and a mountain range; tilt or
+touch controls, a HUD, five camera views you can move; a settings page; and the app tells
+you when a new version is out. See [the plan](#plan).
 
 ## Install it (easiest way)
 
@@ -64,14 +64,15 @@ can watch this repository's Releases page and install new versions for you.
   phone when a flight starts counts as "centre"; **MENU → Centre the tilt here** resets it.
 - **Throttle**: the slider on the left. The orange top part is afterburner.
 - **Take off**: tap **BRAKE** to release the brakes, slide the throttle to the top, keep the
-  phone level. At about 155 knots, tilt it towards you gently to raise the nose about 10°.
+  phone level. At about 155 knots (in the fighter), tilt it towards you gently to raise the nose about 10°.
   Tap **GEAR** once you're climbing (it takes about 4 seconds to come up), and **FLAPS**
   to bring the flaps up. Flaps blow back on their own above about 250 knots.
 - **Land**: **MENU → Final approach** practises just the landing. Gear down, flaps down
   (**FLAPS DN**), about 150 knots,
   aim for the near end of the runway, ease the nose up just before touchdown, throttle to
   idle, **BRAKE**.
-- The fly-by-wire system holds the attitude when the phone is centred, and limits you to 9 g.
+- The fly-by-wire system holds the attitude when the phone is centred, limits you to the
+  aircraft's g limit (9 g in the fighter), and won't let you pull past the stall.
 - **VIEW** cycles the cameras: chase (follows smoothly), locked (bolted to the jet), cockpit,
   fly-by (watches you pass) and tower.
 - **Move the camera**: drag anywhere that isn't a control to swing the camera round the jet
@@ -82,6 +83,24 @@ can watch this repository's Releases page and install new versions for you.
 - **Back** opens the menu; back again quits.
 - Prefer thumbs? **MENU → Settings → Controls** switches to a touch stick: drag anywhere on
   the right half of the screen. (The camera then moves from the left half.)
+
+### The aircraft (MENU → Aircraft)
+
+Each is described by its class, with approximate public figures; none is a copy of a real
+aircraft. The app remembers the one you flew last. **MENU** lists each one's start points.
+
+| Aircraft | What it is | How it flies |
+|---|---|---|
+| Stealth fighter | Twin-engine air-superiority fighter | Mach 2 with afterburner, supercruises past Mach 1.3 without; 9 g. |
+| Swing-wing bomber | Four-engine supersonic bomber whose wings swing from 15° to 67.5° | The wings move by themselves: forward with flaps or gear down, back between about Mach 0.55 and 0.9 (**WING** under the throttle). Mach 1.2 at 30,000 ft. Long take-off run. |
+| Flying-wing bomber | Tailless stealth bomber, four buried engines, no afterburner | No flaps. It yaws with split surfaces at the wingtips, which open together as its speed brake. Mach 0.9 at 40,000 ft. Slow to pitch. |
+| Mach 3 reconnaissance jet | Twin-engine jet whose engines become ramjets at speed | Its engines give more and more thrust as it goes faster, up to Mach 3.2: keep the afterburner on and climb to 75,000 ft. No flaps, no speed brake; it lands fast (about 170 knots). Try **High and fast**. |
+| Heavy bomber | Eight-engine long-range subsonic bomber | Bicycle main gear and outrigger wheels under the wings: it takes off and lands nearly level (lift off by about 5°). Mach 0.88. Rolls slowly. |
+| Rocket plane | Rocket research plane dropped from a carrier at 45,000 ft | About 75 seconds of rocket: the throttle's bottom 5% is off, above that it burns (**BURN** shows the seconds left). Climb at 10° for Mach 6, or pull up steeply for 350,000 ft. Above the air, small thrusters steer it (**RCS** shows). Then it glides back steeply and fast, and lands on skids. |
+
+On a jet without afterburner the top of the throttle reads **MAX**. **OVERSPEED** flashes
+past the aircraft's top speed; buttons for things an aircraft doesn't have (flaps on the
+flying wing, a speed brake on the Mach 3 jet) are faded and do nothing.
 
 ### Settings (MENU → Settings)
 
@@ -146,8 +165,8 @@ Tap a setting to change it; each is kept between launches.
 | Phase | What | Status |
 |---|---|---|
 | 0 | Atmosphere, flight model, one jet, flat world, tilt control, HUD | **done**: flown on the owner's phone, runway to Mach 1.5 at 44,000 ft |
-| 1 | In-app update check, settings, README polish | **built**, not yet tried on a phone |
-| 2 | Six aircraft: stealth fighter, swing-wing bomber, flying-wing bomber, Mach-3 reconnaissance jet, heavy bomber, air-launched rocket plane | |
+| 1 | In-app update check, settings, README polish | **done**: seen on the owner's phone |
+| 2 | Six aircraft: stealth fighter, swing-wing bomber, flying-wing bomber, Mach-3 reconnaissance jet, heavy bomber, air-launched rocket plane | **built**: all six pass the flight tests; not yet flown on a phone |
 | 3 | Cockpit instruments, more camera views | |
 | 4 | More airports, time of day, wind, turbulence, weather, failures (terrain and clouds came early) | |
 
@@ -168,6 +187,20 @@ it offers the highest build number (compared as a number, so 10 beats 9), skips 
 still building (no APK yet), drafts, pre-releases and other tags, and never reports "up to
 date" when it couldn't read the answer. Each test prints what it measured into the CI log.
 
+Every aircraft is also flown through the same checks (`AircraftTest`): sitting still on its
+brakes, taking off within the runway (the rocket plane is dropped instead), hands-off
+flight, rolling the right way, pulling up to near (and not past) its own g limit, its top
+speed at its own cruise height (fighter Mach 1.7–2.6; swing-wing 1.05–1.6; flying wing
+0.84–1.0; Mach 3 jet 2.95–3.6 at 75,000 ft; heavy bomber 0.80–0.96), and landing from the
+approach and stopping on the runway. Then one each: the swing wings sweep back past
+Mach 0.9 and come forward for landing; the rocket plane burns for 60–100 s, passes Mach 4.5
+(reaches about 6.7), climbs above 250,000 ft (about 350,000), turns in space on its
+thrusters, and survives re-entry. Last CI run: all pass. The 3D models are checked too:
+the wheels of every model reach exactly where its flight model puts them, and nothing else
+hangs lower. `ModelPreviewTest` draws each model in software (no GPU) from four sides, with
+everything moved, and from the cockpit; CI keeps the pictures with each run as
+**model-previews**.
+
 ## What is not verified
 
 - **Phone testing so far is one phone** (the owner's): tilt directions work, frame rate
@@ -179,10 +212,15 @@ date" when it couldn't read the answer. Each test prints what it measured into t
   (whether the phone's GPU computes the terrain exactly as the flight model does; it
   should, with integer hashing on both sides), and phones without a stencil buffer
   (terrain and shadow still draw, with small flaws).
-- Phase 1 (settings, update check) has passed its tests and builds, but hasn't run on a
-  phone yet. The first real test of the update check is the release *after* the one that
-  brings it: the first version with the check can only find something once a newer one
-  exists.
+- The update check's first real test is this release (Phase 2): a phone with 0.1.13
+  should offer it under **MENU**.
+- Phase 2 has not been flown on a phone. The five new aircraft have only been seen as
+  software-drawn pictures (see above), not in the game's own renderer. Unchecked: how they
+  feel to fly by tilt; the rocket plane's flight to 350,000 ft (the sky, the ground
+  reaching to the horizon and the plume growing in thin air were written for it, but not
+  seen); the swing wings moving in flight; whether the bigger aircraft slow older phones.
+- Each aircraft's figures are its class's public numbers, approximately; handling (how fast
+  it rolls, how it lands) was tuned until the tests passed and may need adjusting by feel.
 
 ## Troubleshooting
 
@@ -215,7 +253,8 @@ gradle testDebugUnitTest assembleDebug
 app/src/main/java/jetsim/physics   flight model (pure Kotlin, unit-tested)
 app/src/main/java/jetsim/render    OpenGL ES renderer, meshes, shaders
 app/src/main/java/jetsim/app       activity, HUD and controls, tilt input
-app/src/test/java/jetsim/physics   atmosphere, aerodynamics and handling tests
+app/src/test/java/jetsim/physics   atmosphere, aerodynamics and handling tests, all six aircraft
+app/src/test/java/jetsim/render    3D models against the flight models; software-drawn previews
 release-kit.properties             app name and permanent application id
 tools/make-signing-key.ps1         one-time signing key setup
 .github/workflows/build.yml        test, build, sign, publish

@@ -229,8 +229,10 @@ object AircraftModels {
     private fun cockpit(e: Vec3, halfWidth: Double = 0.42, frame: Boolean = true): Part {
         val m = MeshBuilder()
         val panel = rgb(0.10f, 0.10f, 0.11f, 0.1f)
-        val gx = e.x + 0.72
-        val gz = e.z + 0.30
+        // Placed like the fighter's: the glare shield about 13 degrees below the eye line,
+        // the displays along the bottom of the 50-degree view.
+        val gx = e.x + 1.08
+        val gz = e.z + 0.26
         m.box(Vec3(gx, e.y, gz), Vec3(0.20, halfWidth, 0.02), panel)
         m.quad(Vec3(gx - 0.2, e.y - halfWidth, gz), Vec3(gx - 0.2, e.y + halfWidth, gz),
             Vec3(gx - 0.1, e.y + halfWidth, gz + 0.5), Vec3(gx - 0.1, e.y - halfWidth, gz + 0.5), panel)

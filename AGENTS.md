@@ -79,6 +79,26 @@ only pass/fail.
   separate view at full resolution. Anything that maps HUD pixels to 3D angles must use the
   HUD's own size, never the GL surface's.
 
+- **Six aircraft share one flight model** (`Aircraft.all` in `physics/AircraftSpec.kt`).
+  Fly-by-wire gains are scaled by each aircraft's inertia over its control power, relative
+  to the fighter (`FlightSim.pitchNorm` etc.), so a bomber and the rocket plane respond
+  alike. The fly-by-wire feeds forward 80% of the elevator that trims the current angle of
+  attack (`trimElevator`); without it the integrator winds up too slowly at high dynamic
+  pressure and the rocket plane couldn't pull 2 g at Mach 2. It also stops pulling at 85% of
+  the stall angle. `AircraftTest` flies every aircraft through the same checks: change one
+  aircraft's numbers and run the whole set.
+- **Each 3D model must match its flight model**: wheels exactly at `spec.gear` contact
+  points, eye at `spec.cockpit`, flames at `spec.nozzles`. `AircraftModelsTest` checks the
+  wheels. The fuselage around the cockpit is a separate `NOSE` part, hidden in the cockpit
+  view, because the camera is inside it. Look at the **model-previews** artifact of a CI run
+  after changing a model (`gh run download <id> -n model-previews`).
+- **Swing-wing parts turn about `Part.swingPivot`** (about +z by side x sweep) before their
+  own hinge; gear legs and doors turn by `Part.travel` when retracted.
+- **The aircraft choice is saved as the spec id** (`Settings.aircraft`: asf, swb, fwb, m3r,
+  hb, rp). Never change an id; an unknown one falls back to the fighter.
+- **Only the GL thread replaces `FlightSession.sim`** (on `Command.SelectAircraft`), except
+  on a cold start before it runs.
+
 - **When editing files with Python on Windows, pass `encoding="utf-8"`.** The default is
   cp1252, which once turned the HUD's `·` into invalid UTF-8.
 
