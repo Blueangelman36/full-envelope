@@ -63,11 +63,16 @@ class ModelPreviewTest {
 
     private class Tri(val a: Vec3, val b: Vec3, val c: Vec3, val color: FloatArray)
 
-    private fun triangles(spec: AircraftSpec, pose: Pose): List<Tri> {
+    private fun triangles(spec: AircraftSpec, pose: Pose, cockpitView: Boolean = false): List<Tri> {
         val sweep = spec.sweep?.let { Math.toRadians((it.aftDeg - it.forwardDeg) * pose.sweep) } ?: 0.0
         val out = ArrayList<Tri>()
         for (part in AircraftModels.build(spec).parts) {
-            val ang = angle(part, spec, pose) ?: continue
+            // As SceneRenderer draws them: the cockpit interior only from inside, the nose,
+            // canopy and pilot only from outside.
+            val inside = part.kind == PartKind.COCKPIT
+            val outside = part.kind == PartKind.NOSE || part.kind == PartKind.CANOPY || part.kind == PartKind.PILOT
+            if ((cockpitView && outside) || (!cockpitView && inside)) continue
+            val ang = (if (inside) 0.0 else angle(part, spec, pose)) ?: continue
             fun place(v: Vec3): Vec3 {
                 var p = if (ang != 0.0) rotate(v, part.pivot, part.axis, ang) else v
                 val sp = part.swingPivot
@@ -136,12 +141,48 @@ class ModelPreviewTest {
         }
     }
 
+    /** The cockpit view: perspective from the pilot's eye, looking ahead, 60 degrees tall. */
+    private fun drawCockpit(img: BufferedImage, tris: List<Tri>, eye: Vec3, ox: Int, oy: Int, w: Int, h: Int) {
+        val g = img.createGraphics()
+        g.color = Color(150, 172, 120)
+        g.fillRect(ox, oy + h / 2, w, h / 2)
+        g.dispose()
+        val f = (h / 2) / kotlin.math.tan(Math.toRadians(30.0))
+        val depth = DoubleArray(w * h) { Double.MAX_VALUE }
+        val light = Vec3(-0.5, -0.3, -0.8).normalized()
+        for (t in tris) {
+            val pts = listOf(t.a, t.b, t.c).map { it - eye }
+            if (pts.any { it.x < 0.05 }) continue
+            val xs = pts.map { w / 2 + it.y / it.x * f }
+            val ys = pts.map { h / 2 + it.z / it.x * f }
+            val area = (xs[1] - xs[0]) * (ys[2] - ys[0]) - (xs[2] - xs[0]) * (ys[1] - ys[0])
+            if (kotlin.math.abs(area) < 1e-9) continue
+            val n = ((t.b - t.a) cross (t.c - t.a)).normalized()
+            if (!n.isFinite()) continue
+            val col = t.color
+            val lightness = if (col[3] < 0) 1.0 else 0.35 + 0.65 * kotlin.math.abs(n dot light)
+            val rgb = Color((col[0] * lightness).toFloat().coerceIn(0f, 1f), (col[1] * lightness).toFloat().coerceIn(0f, 1f), (col[2] * lightness).toFloat().coerceIn(0f, 1f)).rgb
+            val x0 = max(0, xs.min().toInt()); val x1 = min(w - 1, xs.max().toInt() + 1)
+            val y0 = max(0, ys.min().toInt()); val y1 = min(h - 1, ys.max().toInt() + 1)
+            for (y in y0..y1) for (x in x0..x1) {
+                val px = x + 0.5; val py = y + 0.5
+                val w0 = ((xs[1] - px) * (ys[2] - py) - (xs[2] - px) * (ys[1] - py)) / area
+                val w1 = ((xs[2] - px) * (ys[0] - py) - (xs[0] - px) * (ys[2] - py)) / area
+                val w2 = 1 - w0 - w1
+                if (w0 < 0 || w1 < 0 || w2 < 0) continue
+                val d = w0 * pts[0].x + w1 * pts[1].x + w2 * pts[2].x
+                val k = y * w + x
+                if (d < depth[k]) { depth[k] = d; img.setRGB(ox + x, oy + y, rgb) }
+            }
+        }
+    }
+
     @Test
     fun drawEveryModel() {
         val dir = File("build/model-previews").apply { mkdirs() }
         val tile = 560
         for (spec in Aircraft.all) {
-            val img = BufferedImage(tile * 4, tile * 2 + 40, BufferedImage.TYPE_INT_RGB)
+            val img = BufferedImage(tile * 4, tile * 3 + 40, BufferedImage.TYPE_INT_RGB)
             val g = img.createGraphics()
             g.color = Color(200, 214, 228)
             g.fillRect(0, 0, img.width, img.height)
@@ -151,9 +192,19 @@ class ModelPreviewTest {
                 val views = listOf(-35.0 to 25.0, -90.0 to 0.0, 0.0 to 89.9, 180.0 to 8.0)
                 for ((col, v) in views.withIndex()) draw(img, tris, v.first, v.second, col * tile, 40 + row * tile, tile, tile, span)
             }
+            // Third row: the cockpit view, ahead and 60 degrees to each side.
+            val inside = triangles(spec, rest, cockpitView = true)
+            for ((col, yawDeg) in listOf(0.0, -60.0, 60.0).withIndex()) {
+                val yaw = Math.toRadians(yawDeg)
+                val turned = inside.map { t ->
+                    fun r(p: Vec3): Vec3 { val d = p - spec.cockpit; return spec.cockpit + Vec3(d.x * cos(yaw) + d.y * sin(yaw), -d.x * sin(yaw) + d.y * cos(yaw), d.z) }
+                    Tri(r(t.a), r(t.b), r(t.c), t.color)
+                }
+                drawCockpit(img, turned, spec.cockpit, col * tile, 40 + 2 * tile, tile, tile)
+            }
             g.color = Color.BLACK
             g.font = Font(Font.SANS_SERIF, Font.BOLD, 22)
-            g.drawString("${spec.name}: top row ${rest.name}; bottom row ${moved.name}", 12, 28)
+            g.drawString("${spec.name}: top row ${rest.name}; middle row ${moved.name}; bottom row the cockpit view ahead, left, right", 12, 28)
             g.dispose()
             ImageIO.write(img, "png", File(dir, "${spec.id}.png"))
         }
