@@ -23,12 +23,15 @@ data class PilotInput(
     }
 }
 
-/** Where a flight starts. */
-enum class StartPoint(val label: String, val throttle: Double, val brakes: Boolean, val flaps: Double) {
-    RUNWAY("Runway, ready for take-off", 0.0, true, 0.5),
-    AIR_LOW("In the air, 10,000 ft", 0.45, false, 0.0),
-    HIGH_FAST("High and fast, 45,000 ft, Mach 1.5", 0.8, false, 0.0),
-    APPROACH("Final approach, 5 miles out", 0.45, false, 1.0),
+/** Where a flight starts. Each aircraft lists the ones it can use ([AircraftSpec.starts]). */
+enum class StartPoint(val label: String, val brakes: Boolean, val flaps: Double) {
+    RUNWAY("Runway, ready for take-off", true, 0.5),
+    /** Released from under a carrier aircraft's wing, rocket not yet lit. */
+    DROP("Drop launch, 45,000 ft", false, 0.0),
+    AIR_LOW("In the air, 10,000 ft", false, 0.0),
+    /** At the aircraft's own cruise height and speed ([AircraftSpec.cruiseAltM]). */
+    HIGH_FAST("High and fast", false, 0.0),
+    APPROACH("Final approach, 5 miles out", false, 1.0),
 }
 
 /** A snapshot for the HUD and the renderer. Immutable, so another thread can read it safely. */
@@ -65,6 +68,12 @@ data class Telemetry(
     val speedBrakePosition: Double,
     /** How far each gear leg's strut is pushed in, metres, in [AircraftSpec.gear] order. */
     val strutCompressionM: List<Double>,
+    /** Wing sweep, 0 fully forward .. 1 fully back (0 for fixed wings). */
+    val wingSweep: Double,
+    /** Reaction-control thrusters are doing the steering (the air is too thin for the controls). */
+    val reactionControl: Boolean,
+    /** Seconds of fuel left at the present rate; infinite when nothing is burning. */
+    val enduranceS: Double,
     val onGround: Boolean,
     val brakes: Boolean,
     val speedBrake: Boolean,
@@ -80,6 +89,9 @@ data class Telemetry(
     val timeS: Double,
 )
 
+/** Where and how fast an air start begins. */
+class AirStart(val altM: Double, val speedMs: Double, val gammaDeg: Double, val northM: Double, val gear: Boolean, val fuelKg: Double)
+
 /**
  * Six-degree-of-freedom rigid-body flight model over the [Terrain].
  *
@@ -94,13 +106,105 @@ class FlightSim(val spec: AircraftSpec) {
         const val RUNWAY_LENGTH_M = 3000.0
         const val RUNWAY_WIDTH_M = 45.0
         private const val G = Atmosphere.G0
-        /** Seconds for the gear to go fully up or down, flaps fully out, speed brake fully open. */
-        const val GEAR_TRAVEL_S = 4.5
+        /** Seconds for the flaps to go fully out, speed brake fully open. Gear: [AircraftSpec.gearTravelS]. */
         const val FLAP_TRAVEL_S = 3.0
         const val SPEED_BRAKE_TRAVEL_S = 1.5
         /** Flaps blow back as calibrated airspeed rises through this range (m/s; 230-300 kt). */
         private const val FLAP_LIMIT_START = 118.0
         private const val FLAP_LIMIT_END = 155.0
+
+        /**
+         * The fly-by-wire gains were tuned on the fighter. Other aircraft scale them by how
+         * hard their controls can turn them (inertia over control power), relative to it,
+         * so a 160-tonne bomber's loop behaves like the fighter's, only slower.
+         */
+        private fun pitchNorm(s: AircraftSpec) = (s.iyy / (s.wingAreaM2 * s.chordM * abs(s.cmDe))) / 1115.0
+        private fun rollNorm(s: AircraftSpec) = (s.ixx / (s.wingAreaM2 * s.spanM * abs(s.clDa))) / 707.0
+        private fun yawNorm(s: AircraftSpec) = (s.izz / (s.wingAreaM2 * s.spanM * abs(s.cnDr).coerceAtLeast(0.01))) / 4006.0
+
+        /** Where the wings of a swing-wing aircraft go by themselves: forward slow or with flaps or gear out, back as Mach rises. */
+        fun sweepSchedule(spec: AircraftSpec, mach: Double, flapsOrGear: Boolean): Double =
+            if (spec.sweep == null || flapsOrGear) 0.0 else smoothstep(0.55, 0.92, mach)
+
+        /**
+         * Thrust of all engines together, given where the engine is spooled to ([dry] 0..1
+         * of the dry range, [wet] 0..1 of the afterburner; for a rocket, [wet] is its thrust
+         * setting, 0 for off), the air and the Mach number.
+         */
+        fun thrust(spec: AircraftSpec, dry: Double, wet: Double, atm: Atmosphere.State, mach: Double): Double {
+            if (spec.engineKind == EngineKind.ROCKET) {
+                // Exhaust pushes against the outside air: full thrust only in a vacuum.
+                val p = atm.pressure / Atmosphere.SEA_LEVEL_PRESSURE
+                return (spec.thrustWetN - (spec.thrustWetN - spec.thrustDryN) * p) * wet
+            }
+            val sigma = atm.density / Atmosphere.SEA_LEVEL_DENSITY
+            val lapse = Math.pow(sigma, 0.7)
+            val ram = ramFactor(spec, mach)
+            val thrustDry = spec.thrustIdleN + (spec.thrustDryN - spec.thrustIdleN) * dry
+            val thrustWet = (spec.thrustWetN - spec.thrustDryN) * wet
+            return (thrustDry + thrustWet) * lapse * ram
+        }
+
+        fun ramFactor(spec: AircraftSpec, mach: Double): Double {
+            val curve = spec.ramCurve ?: return max(0.0, 1 + spec.ramA * mach + spec.ramB * mach * mach)
+            val x = (mach.coerceAtLeast(0.0) / 0.5)
+            val i = x.toInt()
+            if (i >= curve.size - 1) return curve.last()
+            return curve[i] + (curve[i + 1] - curve[i]) * (x - i)
+        }
+
+        /**
+         * The throttle setting that holds [speedMs] on a [gammaDeg] path: what the menu's air
+         * starts set, so the aircraft neither speeds up nor slows down at first.
+         */
+        fun trimThrottle(spec: AircraftSpec, altM: Double, speedMs: Double, massKg: Double, flaps: Double, gear: Double, gammaDeg: Double = 0.0): Double {
+            if (spec.engineKind == EngineKind.ROCKET) return 0.0
+            val atm = Atmosphere.at(altM)
+            val mach = speedMs / atm.speedOfSound
+            val s = spec.swept(sweepSchedule(spec, mach, flaps > 0.0 || gear > 0.0))
+            val q = 0.5 * atm.density * speedMs * speedMs
+            val gamma = gammaDeg.rad()
+            val cl = massKg * G * kotlin.math.cos(gamma) / (q * s.wingAreaM2)
+            val cd = s.cd0 + Aero.waveDrag(s, mach) + s.inducedK * (1 + 0.5 * max(0.0, mach - 0.9)) * cl * cl +
+                s.gearDragCd * gear + s.flapCd * flaps
+            val needed = cd * q * s.wingAreaM2 + massKg * G * kotlin.math.sin(gamma)
+            val f = Math.pow(atm.density / Atmosphere.SEA_LEVEL_DENSITY, 0.7) * ramFactor(s, mach)
+            val perUnit = needed / max(f, 1e-6)
+            val dry = (perUnit - s.thrustIdleN) / (s.thrustDryN - s.thrustIdleN)
+            if (dry <= 1.0 || !s.hasAfterburner) return (dry.coerceIn(0.0, 1.0)) * PilotInput.AFTERBURNER_START
+            val wet = ((perUnit - s.thrustDryN) / (s.thrustWetN - s.thrustDryN)).coerceIn(0.0, 1.0)
+            return PilotInput.AFTERBURNER_START + (1 - PilotInput.AFTERBURNER_START) * wet
+        }
+
+        /** Where the flap lever is at a start point (always up on an aircraft without flaps). */
+        fun startFlaps(spec: AircraftSpec, start: StartPoint) = if (spec.hasFlaps) start.flaps else 0.0
+
+        /** The throttle a start point begins with. */
+        fun startThrottle(spec: AircraftSpec, start: StartPoint): Double = when (start) {
+            StartPoint.RUNWAY, StartPoint.DROP -> 0.0
+            else -> {
+                val c = startConditions(spec, start)
+                trimThrottle(spec, c.altM, c.speedMs, spec.emptyMassKg + c.fuelKg, startFlaps(spec, start), if (c.gear) 1.0 else 0.0, c.gammaDeg)
+            }
+        }
+
+        fun startConditions(spec: AircraftSpec, start: StartPoint): AirStart = when (start) {
+            StartPoint.RUNWAY, StartPoint.AIR_LOW -> AirStart(3048.0, if (spec.maxMach < 1.0) 180.0 else 220.0, 0.0, 0.0, false, spec.fuelCapacityKg)
+            StartPoint.DROP -> AirStart(13716.0, 0.8 * Atmosphere.at(13716.0).speedOfSound, 0.0, -20000.0, false, spec.fuelCapacityKg)
+            StartPoint.HIGH_FAST -> AirStart(
+                spec.cruiseAltM, spec.cruiseMach * Atmosphere.at(spec.cruiseAltM).speedOfSound, 0.0, 0.0, false,
+                if (spec.engineKind == EngineKind.ROCKET) 0.0 else spec.fuelCapacityKg,
+            )
+            StartPoint.APPROACH -> {
+                // A straight path down to an aim point: the threshold for a jet's 3 degrees;
+                // well short of it for a steep glider, which floats a long way after its flare.
+                val glide = spec.approachGlideDeg
+                val aim = if (glide > 6.0) -1800.0 else 0.0
+                val distance = 9000.0
+                AirStart(distance * kotlin.math.tan(glide.rad()), spec.approachSpeedMs * 1.13, -glide, aim - distance, true,
+                    spec.fuelCapacityKg * spec.approachFuelFraction)
+            }
+        }
     }
 
     var position = Vec3.ZERO; private set
@@ -108,11 +212,15 @@ class FlightSim(val spec: AircraftSpec) {
     var attitude = Quat.IDENTITY; private set
     var omega = Vec3.ZERO; private set
     var fuelKg = spec.fuelCapacityKg; private set
-    /** The gear handle; [gearPosition] follows it over [GEAR_TRAVEL_S]. */
+    /** The gear handle; [gearPosition] follows it over [AircraftSpec.gearTravelS]. */
     var gearDown = true; private set
     var gearPosition = 1.0; private set
     var flapPosition = 0.0; private set
     var speedBrakePosition = 0.0; private set
+    var wingSweep = 0.0; private set
+    /** [spec] with the wings where they are now; the same object for fixed wings. */
+    private var aeroSpec = spec
+    private var rcsActive = false
     private val strut = DoubleArray(spec.gear.size)
     var crashed = false; private set
     var crashReason = ""; private set
@@ -135,7 +243,7 @@ class FlightSim(val spec: AircraftSpec) {
     private var pendingInput = PilotInput()
 
     init {
-        reset(StartPoint.RUNWAY)
+        reset(spec.starts.first())
     }
 
     val massKg get() = spec.emptyMassKg + fuelKg
@@ -143,6 +251,8 @@ class FlightSim(val spec: AircraftSpec) {
     /** Ground height under a world point (NED). */
     private fun groundZ(p: Vec3) = GROUND_Z - Terrain.height(p.y, p.x)
     private val gearLocked get() = gearPosition > 0.98
+    /** Nothing on the airframe is further than this from the centre of gravity. */
+    private val reach = (spec.structurePoints + spec.gear.map { it.position }).maxOf { it.length() } + 2.0
 
     fun setInput(i: PilotInput) {
         pendingInput = i
@@ -162,8 +272,11 @@ class FlightSim(val spec: AircraftSpec) {
         pitchIntegrator = 0.0
         fuelKg = spec.fuelCapacityKg
         lastSurfaces = Surfaces(0.0, 0.0, 0.0)
-        flapPosition = start.flaps
+        val flaps = startFlaps(spec, start)
+        flapPosition = flaps
         speedBrakePosition = 0.0
+        wingSweep = 0.0
+        aeroSpec = spec
         strut.fill(0.0)
         when (start) {
             StartPoint.RUNWAY -> {
@@ -175,38 +288,44 @@ class FlightSim(val spec: AircraftSpec) {
                 gearDown = true
                 engineDry = 0.0; engineWet = 0.0
                 wasAirborne = false
-                pendingInput = PilotInput(throttle = start.throttle, brakes = start.brakes, flaps = start.flaps)
+                pendingInput = PilotInput(throttle = 0.0, brakes = start.brakes, flaps = flaps)
             }
-            StartPoint.AIR_LOW -> airStart(3048.0, 220.0, start.throttle, start.flaps)
-            StartPoint.HIGH_FAST -> airStart(13716.0, 1.5 * Atmosphere.at(13716.0).speedOfSound, start.throttle, start.flaps)
-            StartPoint.APPROACH -> {
-                // 3-degree glide path to the runway threshold, 9 km out.
-                airStart(470.0, 85.0, start.throttle, start.flaps, northM = -9000.0, gear = true, pitchDeg = 5.0, gammaDeg = -3.0)
+            else -> {
+                val c = startConditions(spec, start)
+                fuelKg = c.fuelKg
+                airStart(c, startThrottle(spec, start), flaps)
             }
         }
         gearPosition = if (gearDown) 1.0 else 0.0
+        if (spec.sweep != null) {
+            wingSweep = sweepSchedule(spec, velocity.length() / Atmosphere.at(altitudeM).speedOfSound, flapPosition > 0.0 || gearDown)
+            aeroSpec = spec.swept(wingSweep)
+        }
         input = pendingInput
         wheelsLoaded = false
     }
 
-    private fun airStart(
-        altM: Double,
-        speedMs: Double,
-        throttle: Double,
-        flaps: Double,
-        northM: Double = 0.0,
-        gear: Boolean = false,
-        pitchDeg: Double = 2.0,
-        gammaDeg: Double = 0.0,
-    ) {
-        position = Vec3(northM, 0.0, GROUND_Z - altM)
-        val gamma = gammaDeg.rad()
-        velocity = Vec3(speedMs * kotlin.math.cos(gamma), 0.0, -speedMs * kotlin.math.sin(gamma))
-        attitude = Quat.fromEuler(0.0, pitchDeg.rad(), 0.0)
-        gearDown = gear
-        val dry = min(1.0, throttle / PilotInput.AFTERBURNER_START)
-        engineDry = dry
-        engineWet = 0.0
+    private fun airStart(c: AirStart, throttle: Double, flaps: Double) {
+        position = Vec3(c.northM, 0.0, GROUND_Z - c.altM)
+        val gamma = c.gammaDeg.rad()
+        velocity = Vec3(c.speedMs * kotlin.math.cos(gamma), 0.0, -c.speedMs * kotlin.math.sin(gamma))
+        // Nose up by the angle of attack that carries the weight at this speed, so the
+        // flight starts steady (as far as the wing can: some starts are beyond it).
+        val atm = Atmosphere.at(c.altM)
+        val mach = c.speedMs / atm.speedOfSound
+        val q = 0.5 * atm.density * c.speedMs * c.speedMs
+        val s = spec.swept(sweepSchedule(spec, mach, flaps > 0.0 || c.gear))
+        val cl = massKg * G * kotlin.math.cos(gamma) / (q * s.wingAreaM2)
+        val alpha = ((cl - s.cl0 - s.flapCl * flaps) / (s.clAlpha * Aero.liftSlopeFactor(mach))).coerceIn(-0.05, 15.0.rad())
+        attitude = Quat.fromEuler(0.0, gamma + alpha, 0.0)
+        gearDown = c.gear
+        if (spec.engineKind == EngineKind.ROCKET) {
+            engineDry = 0.0
+            engineWet = 0.0
+        } else {
+            engineDry = min(1.0, throttle / PilotInput.AFTERBURNER_START)
+            engineWet = ((throttle - PilotInput.AFTERBURNER_START) / (1 - PilotInput.AFTERBURNER_START)).coerceIn(0.0, 1.0)
+        }
         wasAirborne = true
         pendingInput = PilotInput(throttle = throttle, flaps = flaps)
     }
@@ -243,14 +362,14 @@ class FlightSim(val spec: AircraftSpec) {
         actuators(dt, airVelBody.length() / atm.speedOfSound, atm)
         val surfaces = flightControls(airVelBody, atm)
         lastSurfaces = surfaces
-        val aero = Aero.compute(spec, airVelBody, omega, atm, surfaces, gearPosition, speedBrakePosition, flapPosition)
+        val aero = Aero.compute(aeroSpec, airVelBody, omega, atm, surfaces, gearPosition, speedBrakePosition, flapPosition)
         lastAero = aero
 
         val thrust = engine(dt, atm, aero.mach)
         lastThrust = thrust
 
         var forceBody = aero.forceBody + Vec3(thrust, 0.0, 0.0)
-        var momentBody = aero.momentBody
+        var momentBody = aero.momentBody + reactionControl(aero.qbar)
 
         val (gearForceWorld, gearMomentBody) = groundContact()
         val gearForceBody = attitude.inverseRotate(gearForceWorld)
@@ -266,7 +385,7 @@ class FlightSim(val spec: AircraftSpec) {
         position += velocity * dt
 
         // Rotation: Euler's equations with a diagonal inertia tensor.
-        val inertia = Vec3(spec.ixx, spec.iyy, spec.izz)
+        val inertia = Vec3(aeroSpec.ixx, spec.iyy, spec.izz)
         val iw = Vec3(inertia.x * omega.x, inertia.y * omega.y, inertia.z * omega.z)
         val torque = momentBody - (omega cross iw)
         val omegaDot = Vec3(torque.x / inertia.x, torque.y / inertia.y, torque.z / inertia.z)
@@ -286,12 +405,38 @@ class FlightSim(val spec: AircraftSpec) {
     private fun actuators(dt: Double, mach: Double, atm: Atmosphere.State) {
         fun approach(from: Double, to: Double, rate: Double) =
             if (to > from) min(to, from + rate) else max(to, from - rate)
-        gearPosition = approach(gearPosition, if (gearDown) 1.0 else 0.0, dt / GEAR_TRAVEL_S)
+        gearPosition = approach(gearPosition, if (gearDown) 1.0 else 0.0, dt / spec.gearTravelS)
         // Flaps blow back at high speed, as real flap systems do, instead of breaking.
         val cas = Atmosphere.calibratedAirspeed(mach, atm.pressure)
         val flapTarget = input.flaps.coerceIn(0.0, 1.0) * (1 - smoothstep(FLAP_LIMIT_START, FLAP_LIMIT_END, cas))
         flapPosition = approach(flapPosition, flapTarget, dt / FLAP_TRAVEL_S)
         speedBrakePosition = approach(speedBrakePosition, if (input.speedBrake) 1.0 else 0.0, dt / SPEED_BRAKE_TRAVEL_S)
+        val sw = spec.sweep
+        if (sw != null) {
+            val target = sweepSchedule(spec, mach, flapPosition > 0.0 || input.flaps > 0.0 || gearPosition > 0.0)
+            val moved = approach(wingSweep, target, dt / sw.travelS)
+            if (abs(moved - wingSweep) > 1e-9) {
+                wingSweep = moved
+                // Rebuilding the blended numbers is cheap, but not needed every step.
+                if (abs(aeroSpec.clAlpha - spec.swept(wingSweep).clAlpha) > 0.005 || moved == target) aeroSpec = spec.swept(wingSweep)
+            }
+        }
+    }
+
+    /**
+     * Small thrusters at the nose and wingtips: where the air is too thin for the control
+     * surfaces, they turn the aircraft at the rates the stick asks for (gentle ones; there
+     * is no g limit in a vacuum). They fade out as the air thickens.
+     */
+    private fun reactionControl(qbar: Double): Vec3 {
+        val torque = spec.reactionControl
+        val fade = if (torque == null || wheelsLoaded) 0.0 else 1 - smoothstep(1500.0, 6000.0, qbar)
+        rcsActive = fade > 0.05
+        if (torque == null || fade <= 0.0) return Vec3.ZERO
+        val want = Vec3(input.roll * 0.6, input.pitch * 0.15, input.yaw * 0.1)
+        val err = want - omega
+        fun axis(e: Double, inertia: Double, max: Double) = (e * inertia * 3.0).coerceIn(-max, max) * fade
+        return Vec3(axis(err.x, spec.ixx, torque.x), axis(err.y, spec.iyy, torque.y), axis(err.z, spec.izz, torque.z))
     }
 
     /**
@@ -302,9 +447,11 @@ class FlightSim(val spec: AircraftSpec) {
      * response feels the same at 150 kt and at Mach 2.
      */
     private fun flightControls(airVelBody: Vec3, atm: Atmosphere.State): Surfaces {
+        val spec = aeroSpec
         val v = airVelBody.length()
         val qbar = 0.5 * atm.density * v * v
-        val gainScale = (10000.0 / max(qbar, 1.0)).coerceIn(0.05, 3.0)
+        val baseScale = (10000.0 / max(qbar, 1.0)).coerceIn(0.05, 3.0)
+        val gainScale = baseScale * pitchNorm(spec)
         val airborne = !wheelsLoaded
 
         // Pitch
@@ -333,12 +480,13 @@ class FlightSim(val spec: AircraftSpec) {
 
         // Roll
         val pCmd = input.roll * spec.maxRollRate * min(1.0, sqrt(max(qbar, 0.0) / 4000.0))
-        val kpRoll = 0.6 * gainScale
+        val kpRoll = 0.6 * baseScale * rollNorm(spec)
         val aileron = (kpRoll * (pCmd - omega.x)).coerceIn(-spec.aileronMax, spec.aileronMax)
 
         // Yaw: pedals plus automatic turn coordination (rudder against sideslip).
         val beta = if (v > 1.0) kotlin.math.asin((airVelBody.y / v).coerceIn(-1.0, 1.0)) else 0.0
-        val rudder = (input.yaw * spec.rudderMax + 1.0 * beta * min(1.0, gainScale) - 0.1 * omega.z * gainScale)
+        val yawScale = baseScale * yawNorm(spec)
+        val rudder = (input.yaw * spec.rudderMax + 1.0 * beta * min(1.0, baseScale) * yawNorm(spec) - 0.1 * omega.z * yawScale)
             .coerceIn(-spec.rudderMax, spec.rudderMax)
 
         return Surfaces(elevator, aileron, rudder)
@@ -346,6 +494,16 @@ class FlightSim(val spec: AircraftSpec) {
 
     private fun engine(dt: Double, atm: Atmosphere.State, mach: Double): Double {
         val t = input.throttle.coerceIn(0.0, 1.0)
+        if (spec.engineKind == EngineKind.ROCKET) {
+            // Off below 5%; lit, the throttle runs from the lowest stable setting to full.
+            val cmd = if (t < 0.05 || fuelKg <= 0.0) 0.0 else spec.rocketMinThrottle + (1 - spec.rocketMinThrottle) * ((t - 0.05) / 0.95)
+            engineWet += (cmd - engineWet) * min(1.0, dt / spec.spoolSeconds)
+            if (cmd == 0.0 && engineWet < 0.02) engineWet = 0.0
+            val thrust = thrust(spec, 0.0, engineWet, atm, mach)
+            fuelKg = max(0.0, fuelKg - thrust * spec.tsfcWet * dt)
+            lastFlow = thrust * spec.tsfcWet
+            return thrust
+        }
         val dryCmd = min(1.0, t / PilotInput.AFTERBURNER_START)
         val wetCmd = if (spec.thrustWetN > spec.thrustDryN) {
             ((t - PilotInput.AFTERBURNER_START) / (1 - PilotInput.AFTERBURNER_START)).coerceIn(0.0, 1.0)
@@ -355,18 +513,19 @@ class FlightSim(val spec: AircraftSpec) {
         engineWet += (wetCmd - engineWet) * min(1.0, dt / 0.5)
         if (fuelKg <= 0.0) {
             engineDry = 0.0; engineWet = 0.0
+            lastFlow = 0.0
             return 0.0
         }
-        val sigma = atm.density / Atmosphere.SEA_LEVEL_DENSITY
-        val lapse = Math.pow(sigma, 0.7)
-        val ram = max(0.0, 1 + spec.ramA * mach + spec.ramB * mach * mach)
-        val dry = spec.thrustIdleN + (spec.thrustDryN - spec.thrustIdleN) * engineDry
-        val wet = (spec.thrustWetN - spec.thrustDryN) * engineWet
-        val thrust = (dry + wet) * lapse * ram
-        val flow = dry * lapse * ram * spec.tsfcDry + wet * lapse * ram * spec.tsfcWet
+        val f = Math.pow(atm.density / Atmosphere.SEA_LEVEL_DENSITY, 0.7) * ramFactor(spec, mach)
+        val dry = (spec.thrustIdleN + (spec.thrustDryN - spec.thrustIdleN) * engineDry) * f
+        val wet = (spec.thrustWetN - spec.thrustDryN) * engineWet * f
+        val flow = dry * spec.tsfcDry + wet * spec.tsfcWet
+        lastFlow = flow
         fuelKg = max(0.0, fuelKg - flow * dt)
-        return thrust
+        return dry + wet
     }
+
+    private var lastFlow = 0.0
 
     /** Landing gear and airframe contact with the ground. Returns world force and body moment. */
     private fun groundContact(): Pair<Vec3, Vec3> {
@@ -375,8 +534,7 @@ class FlightSim(val spec: AircraftSpec) {
         var loaded = false
         val speed = Vec3(velocity.x, velocity.y, 0.0).length()
         strut.fill(0.0)
-        // Nothing on the airframe reaches 30 m from the centre of gravity.
-        if (altitudeM > Terrain.MAX_HEIGHT_M + 30.0) {
+        if (altitudeM > Terrain.MAX_HEIGHT_M + reach) {
             wheelsLoaded = false
             return Pair(force, moment)
         }
@@ -407,7 +565,11 @@ class FlightSim(val spec: AircraftSpec) {
                 val side = Vec3(-fwd.y, fwd.x, 0.0)
                 val vf = pointVel dot fwd
                 val vs = pointVel dot side
-                val mu = if (input.brakes) 0.55 else 0.02
+                val mu = when {
+                    leg.skid -> 0.35
+                    input.brakes -> 0.55
+                    else -> 0.02
+                }
                 val f = fwd * (-mu * normal * tanh(vf / 0.5)) +
                     side * (-0.8 * normal * tanh(vs / 0.2)) +
                     Vec3(0.0, 0.0, -normal)
@@ -460,7 +622,7 @@ class FlightSim(val spec: AircraftSpec) {
         val alpha = aero?.alpha ?: 0.0
         var heading = attitude.yaw().deg()
         if (heading < 0) heading += 360.0
-        val stallAngle = Aero.stallAngle(spec, mach) - 2.0.rad() * flapPosition
+        val stallAngle = Aero.stallAngle(aeroSpec, mach) - 2.0.rad() * flapPosition
         val groundHeight = Terrain.height(position.y, position.x)
         return Telemetry(
             position = position,
@@ -481,6 +643,7 @@ class FlightSim(val spec: AircraftSpec) {
             betaDeg = (aero?.beta ?: 0.0).deg(),
             loadFactor = -lastSpecificForceBody.z / G,
             throttle = input.throttle,
+            // For a rocket, how hard it is burning; the renderer draws the flame from this.
             afterburner = engineWet,
             thrustN = lastThrust,
             fuelKg = fuelKg,
@@ -490,6 +653,9 @@ class FlightSim(val spec: AircraftSpec) {
             flapPosition = flapPosition,
             speedBrakePosition = speedBrakePosition,
             strutCompressionM = strut.toList(),
+            wingSweep = wingSweep,
+            reactionControl = rcsActive,
+            enduranceS = if (lastFlow > 1e-9) fuelKg / lastFlow else Double.POSITIVE_INFINITY,
             onGround = wheelsLoaded,
             brakes = input.brakes,
             speedBrake = input.speedBrake,

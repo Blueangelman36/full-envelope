@@ -1,19 +1,49 @@
 package jetsim.physics
 
-/** A wheel: where it touches (body frame, metres, with the leg extended) and its strut. */
+/** A wheel (or a skid): where it touches (body frame, metres, with the leg extended) and its strut. */
 data class GearLeg(
     val position: Vec3,
     val springNPerM: Double,
     val damperNsPerM: Double,
     val strokeM: Double,
     val steerable: Boolean,
+    /** A skid, not a wheel: it drags along the ground whether or not the brakes are on. */
+    val skid: Boolean = false,
+)
+
+enum class EngineKind {
+    /** Turbojets and turbofans, with or without afterburner: thrust falls with air density. */
+    JET,
+    /** A liquid-fuel rocket: thrust rises a little as the air thins and doesn't need air at all. */
+    ROCKET,
+}
+
+/**
+ * A wing that sweeps back in flight. The spec's own numbers are for the wings fully forward;
+ * these are the ones that change, fully swept. In between, [FlightSim] blends the two.
+ */
+data class SweepSpec(
+    val forwardDeg: Double,
+    val aftDeg: Double,
+    /** Seconds to go all the way from forward to aft. */
+    val travelS: Double,
+    val clAlpha: Double,
+    val alphaStallRad: Double,
+    val cd0: Double,
+    val inducedK: Double,
+    val machCritical: Double,
+    val waveDragPeak: Double,
+    val spanM: Double,
+    val clP: Double,
+    val ixx: Double,
 )
 
 /**
  * Everything that makes one aircraft fly the way it does. Figures are public,
  * approximate values for the class of aircraft (dimensions, weights, thrust),
  * and textbook-range stability derivatives tuned so the handling tests pass.
- * They are not manufacturer data.
+ * They are not manufacturer data. Fuel loads are sometimes less than the real
+ * aircraft's maximum, so take-offs fit the 3,000 m runway.
  */
 data class AircraftSpec(
     val id: String,
@@ -44,8 +74,8 @@ data class AircraftSpec(
     val machCritical: Double,       // where wave drag starts
     val waveDragPeak: Double,       // extra CD at Mach 1.05
     val gearDragCd: Double,
-    val brakeDragCd: Double,        // speed brake, fully open
-    // Flaps, fully down: extra lift, drag and (nose-down) pitching moment
+    val brakeDragCd: Double,        // speed brake, fully open; 0 if there is none
+    // Flaps, fully down: extra lift, drag and (nose-down) pitching moment; 0 if there are none
     val flapCl: Double = 0.35,
     val flapCd: Double = 0.045,
     val flapCm: Double = -0.03,
@@ -73,89 +103,120 @@ data class AircraftSpec(
     val rudderMax: Double,
 
     // Engines (all engines together)
+    val engineKind: EngineKind = EngineKind.JET,
+    val engineCount: Int = 2,
     val thrustIdleN: Double,
+    /** Jets: full dry thrust at sea level. Rockets: full thrust at sea level. */
     val thrustDryN: Double,
-    val thrustWetN: Double,         // with afterburner; equal to dry if none
-    val ramA: Double,               // thrust x (1 + ramA M + ramB M^2): intake ram effect
-    val ramB: Double,
+    /** Jets: with afterburner, equal to dry if there is none. Rockets: full thrust in a vacuum. */
+    val thrustWetN: Double,
+    val ramA: Double = 0.0,         // thrust x (1 + ramA M + ramB M^2): intake ram effect
+    val ramB: Double = 0.0,
+    /** Instead of ramA/ramB: the ram factor at Mach 0, 0.5, 1.0 ... (linear between, held past the end). */
+    val ramCurve: DoubleArray? = null,
     val spoolSeconds: Double,
     val tsfcDry: Double,            // kg of fuel per N of thrust per second
     val tsfcWet: Double,
+    /** Rockets: the lowest thrust setting while lit, as a fraction of full. */
+    val rocketMinThrottle: Double = 0.5,
 
     // Fly-by-wire limits
     val maxPitchRate: Double,       // rad/s
     val maxRollRate: Double,        // rad/s
     val maxLoadFactor: Double,      // g
+    /** Above this the HUD warns OVERSPEED. */
+    val maxMach: Double,
+
+    /** Small thrusters for turning the aircraft where the air is too thin for its controls (N m, body axes); null if none. */
+    val reactionControl: Vec3? = null,
+    val sweep: SweepSpec? = null,
 
     // Ground
     val gear: List<GearLeg>,
+    val gearTravelS: Double = 4.5,
     /** Points on the airframe that must not touch the ground (nose, tail, wingtips, fins). */
     val structurePoints: List<Vec3>,
     /** Pilot's eye, body frame. */
     val cockpit: Vec3,
-    /** Exhaust nozzles, body frame, for the afterburner flame. */
+    /** Exhaust nozzles, body frame, for the flame and the contrails. */
     val nozzles: List<Vec3>,
+    /** The right wingtip's trailing edge, body frame, for wingtip vapour. */
+    val wingtip: Vec3,
+
+    // How it is flown (also used by the tests)
+    /** Where the flights can start, in menu order. */
+    val starts: List<StartPoint>,
+    /** The "high and fast" start: altitude (m) and Mach. */
+    val cruiseAltM: Double,
+    val cruiseMach: Double,
     val rotateSpeedMs: Double,
-)
+    /** Nose-up attitude to hold after rotating, degrees. */
+    val climbPitchDeg: Double,
+    val approachSpeedMs: Double,
+    /** Descent angle on the approach, degrees (3 for an ordinary jet; far steeper for a glider). */
+    val approachGlideDeg: Double = 3.0,
+    /** How full the tanks are at the start of an approach. */
+    val approachFuelFraction: Double = 0.3,
+    /** Rough size, for the chase camera's distance (metres). */
+    val lengthM: Double,
+) {
+    val hasFlaps get() = flapCl > 0.0
+    val hasSpeedBrake get() = brakeDragCd > 0.0
+    val hasAfterburner get() = engineKind == EngineKind.JET && thrustWetN > thrustDryN
+    val canTakeOff get() = StartPoint.RUNWAY in starts
+
+    /** The blend of forward and swept numbers at sweep [s] (0 forward .. 1 fully aft). */
+    fun swept(s: Double): AircraftSpec {
+        val w = sweep ?: return this
+        fun mix(a: Double, b: Double) = a + (b - a) * s
+        return copy(
+            clAlpha = mix(clAlpha, w.clAlpha),
+            alphaStallRad = mix(alphaStallRad, w.alphaStallRad),
+            cd0 = mix(cd0, w.cd0),
+            inducedK = mix(inducedK, w.inducedK),
+            machCritical = mix(machCritical, w.machCritical),
+            waveDragPeak = mix(waveDragPeak, w.waveDragPeak),
+            spanM = mix(spanM, w.spanM),
+            clP = mix(clP, w.clP),
+            ixx = mix(ixx, w.ixx),
+        )
+    }
+
+    /** The menu label for a start point, with this aircraft's own numbers where they differ. */
+    fun startLabel(start: StartPoint): String = when (start) {
+        StartPoint.HIGH_FAST ->
+            if (engineKind == EngineKind.ROCKET) "Re-entry, %,d ft, Mach %.0f".format((cruiseAltM * 3.28084 / 1000).toInt() * 1000, cruiseMach)
+            else "High and fast, %,d ft, Mach %.1f".format((cruiseAltM * 3.28084 / 1000).toInt() * 1000, cruiseMach)
+        else -> start.label
+    }
+}
+
+private val JET_STARTS = listOf(StartPoint.RUNWAY, StartPoint.AIR_LOW, StartPoint.HIGH_FAST, StartPoint.APPROACH)
 
 object Aircraft {
     /**
-     * A twin-engine stealth air-superiority fighter: the first of the six aircraft
-     * classes the app will have. Sized like the F-22 class (13.6 m span, 78 m^2 wing,
-     * about 29 t at take-off, two 116 kN afterburning engines), so it can cruise
+     * A twin-engine stealth air-superiority fighter. Sized like the F-22 class (13.6 m span,
+     * 78 m^2 wing, about 29 t at take-off, two 116 kN afterburning engines), so it can cruise
      * supersonic without afterburner and reach about Mach 2 with it.
      */
     val stealthFighter = AircraftSpec(
         id = "asf",
-        name = "ASF stealth fighter",
+        name = "Stealth fighter",
         description = "Twin-engine air-superiority fighter. Supercruise, Mach 2 with afterburner, 9 g.",
-        wingAreaM2 = 78.0,
-        spanM = 13.6,
-        chordM = 5.75,
-        emptyMassKg = 19700.0,
-        fuelCapacityKg = 8200.0,
-        ixx = 60000.0,
-        iyy = 300000.0,
-        izz = 340000.0,
-        cl0 = 0.08,
-        clAlpha = 3.8,
-        alphaStallRad = 28.0.rad(),
-        flatPlateCl = 1.1,
-        cd0 = 0.018,
-        inducedK = 0.18,
-        machCritical = 0.85,
-        waveDragPeak = 0.03,
-        gearDragCd = 0.02,
-        brakeDragCd = 0.05,
-        cyBeta = -0.9,
-        clBeta = -0.08,
-        clP = -0.30,
-        clR = 0.06,
-        clDa = 0.08,
-        clDr = -0.005,
-        cm0 = 0.0,
-        cmAlpha = -0.35,
-        cmQ = -6.0,
-        cmDe = -0.6,
-        cnBeta = 0.12,
-        cnR = -0.25,
-        cnP = -0.02,
-        cnDa = 0.0,
-        cnDr = 0.08,
-        elevatorMax = 25.0.rad(),
-        aileronMax = 25.0.rad(),
-        rudderMax = 30.0.rad(),
-        thrustIdleN = 8000.0,
-        thrustDryN = 140000.0,
-        thrustWetN = 232000.0,
-        ramA = 0.6,
-        ramB = -0.25,
-        spoolSeconds = 1.5,
-        tsfcDry = 2.3e-5,
-        tsfcWet = 5.7e-5,
-        maxPitchRate = 0.6,
-        maxRollRate = 3.5,
-        maxLoadFactor = 9.0,
+        wingAreaM2 = 78.0, spanM = 13.6, chordM = 5.75,
+        emptyMassKg = 19700.0, fuelCapacityKg = 8200.0,
+        ixx = 60000.0, iyy = 300000.0, izz = 340000.0,
+        cl0 = 0.08, clAlpha = 3.8, alphaStallRad = 28.0.rad(), flatPlateCl = 1.1,
+        cd0 = 0.018, inducedK = 0.18, machCritical = 0.85, waveDragPeak = 0.03,
+        gearDragCd = 0.02, brakeDragCd = 0.05,
+        cyBeta = -0.9, clBeta = -0.08, clP = -0.30, clR = 0.06, clDa = 0.08, clDr = -0.005,
+        cm0 = 0.0, cmAlpha = -0.35, cmQ = -6.0, cmDe = -0.6,
+        cnBeta = 0.12, cnR = -0.25, cnP = -0.02, cnDa = 0.0, cnDr = 0.08,
+        elevatorMax = 25.0.rad(), aileronMax = 25.0.rad(), rudderMax = 30.0.rad(),
+        engineCount = 2,
+        thrustIdleN = 8000.0, thrustDryN = 140000.0, thrustWetN = 232000.0,
+        ramA = 0.6, ramB = -0.25, spoolSeconds = 1.5, tsfcDry = 2.3e-5, tsfcWet = 5.7e-5,
+        maxPitchRate = 0.6, maxRollRate = 3.5, maxLoadFactor = 9.0, maxMach = 2.25,
         gear = listOf(
             GearLeg(Vec3(5.5, 0.0, 2.3), 4.0e5, 4.6e4, 0.40, steerable = true),
             GearLeg(Vec3(-1.2, -1.6, 2.3), 1.0e6, 1.1e5, 0.45, steerable = false),
@@ -174,8 +235,259 @@ object Aircraft {
         ),
         cockpit = Vec3(4.6, 0.0, -1.1),
         nozzles = listOf(Vec3(-9.7, -0.7, 0.0), Vec3(-9.7, 0.7, 0.0)),
-        rotateSpeedMs = 80.0,
+        wingtip = Vec3(-5.4, 6.8, 0.12),
+        starts = JET_STARTS, cruiseAltM = 13716.0, cruiseMach = 1.5,
+        rotateSpeedMs = 80.0, climbPitchDeg = 12.0, approachSpeedMs = 75.0,
+        lengthM = 19.0,
     )
 
-    val all = listOf(stealthFighter)
+    /**
+     * A four-engine supersonic bomber with variable-sweep wings, in the B-1 class: 41.7 m span
+     * with the wings forward, 24 m swept; 181 m^2; four 137 kN afterburning turbofans. The
+     * wings sweep themselves: forward for take-off and landing, back as Mach rises.
+     */
+    val swingWingBomber = AircraftSpec(
+        id = "swb",
+        name = "Swing-wing bomber",
+        description = "Four-engine supersonic bomber. Wings sweep from 15° to 67° by themselves as speed rises.",
+        wingAreaM2 = 181.0, spanM = 41.7, chordM = 6.0,
+        emptyMassKg = 87000.0, fuelCapacityKg = 80000.0,
+        ixx = 5.0e6, iyy = 1.9e7, izz = 2.3e7,
+        cl0 = 0.15, clAlpha = 5.2, alphaStallRad = 15.0.rad(), flatPlateCl = 1.1,
+        cd0 = 0.018, inducedK = 0.07, machCritical = 0.72, waveDragPeak = 0.05,
+        gearDragCd = 0.025, brakeDragCd = 0.04,
+        flapCl = 0.75, flapCd = 0.06, flapCm = -0.05,
+        cyBeta = -0.8, clBeta = -0.06, clP = -0.35, clR = 0.06, clDa = 0.06, clDr = 0.004,
+        cm0 = 0.0, cmAlpha = -0.4, cmQ = -12.0, cmDe = -0.9,
+        cnBeta = 0.10, cnR = -0.20, cnP = -0.02, cnDa = 0.0, cnDr = 0.07,
+        elevatorMax = 25.0.rad(), aileronMax = 20.0.rad(), rudderMax = 25.0.rad(),
+        engineCount = 4,
+        thrustIdleN = 16000.0, thrustDryN = 308000.0, thrustWetN = 548000.0,
+        ramA = 0.35, ramB = -0.12, spoolSeconds = 3.0, tsfcDry = 1.8e-5, tsfcWet = 5.5e-5,
+        maxPitchRate = 0.25, maxRollRate = 1.0, maxLoadFactor = 3.0, maxMach = 1.25,
+        sweep = SweepSpec(
+            forwardDeg = 15.0, aftDeg = 67.5, travelS = 12.0,
+            clAlpha = 3.2, alphaStallRad = 20.0.rad(), cd0 = 0.015, inducedK = 0.24,
+            machCritical = 0.92, waveDragPeak = 0.022, spanM = 24.1, clP = -0.22, ixx = 3.2e6,
+        ),
+        gear = listOf(
+            GearLeg(Vec3(14.0, 0.0, 3.4), 1.1e6, 1.4e5, 0.5, steerable = true),
+            GearLeg(Vec3(-2.5, -2.3, 3.4), 5.0e6, 6.1e5, 0.5, steerable = false),
+            GearLeg(Vec3(-2.5, 2.3, 3.4), 5.0e6, 6.1e5, 0.5, steerable = false),
+        ),
+        gearTravelS = 8.0,
+        structurePoints = listOf(
+            Vec3(21.5, 0.0, 0.6),
+            Vec3(-21.5, 0.0, 0.8),
+            Vec3(-20.5, 0.0, -7.6),
+            Vec3(-3.5, -20.8, 0.4), Vec3(-3.5, 20.8, 0.4),
+            Vec3(-19.0, -6.8, 0.0), Vec3(-19.0, 6.8, 0.0),
+            Vec3(0.0, 0.0, 2.2),
+        ),
+        cockpit = Vec3(16.3, -0.45, -1.55),
+        nozzles = listOf(Vec3(-12.6, -3.3, 1.75), Vec3(-12.6, 3.3, 1.75), Vec3(-12.6, -1.9, 1.75), Vec3(-12.6, 1.9, 1.75)),
+        wingtip = Vec3(-4.5, 20.8, 0.4),
+        starts = JET_STARTS, cruiseAltM = 9144.0, cruiseMach = 0.9,
+        rotateSpeedMs = 88.0, climbPitchDeg = 10.0, approachSpeedMs = 80.0,
+        lengthM = 44.5,
+    )
+
+    /**
+     * A four-engine stealth bomber with no tail at all, in the B-2 class: 52.4 m span,
+     * 478 m^2, four 77 kN turbofans buried in the wing, subsonic. With no fin, it is steered
+     * in yaw by split surfaces at the wingtips that open like beaks; opened on both sides
+     * they are its speed brake.
+     */
+    val flyingWingBomber = AircraftSpec(
+        id = "fwb",
+        name = "Flying-wing bomber",
+        description = "Tailless stealth bomber. Subsonic, long-legged; yaw by split wingtip brakes.",
+        wingAreaM2 = 478.0, spanM = 52.4, chordM = 9.1,
+        emptyMassKg = 71700.0, fuelCapacityKg = 60000.0,
+        ixx = 1.0e7, iyy = 2.4e6, izz = 1.2e7,
+        cl0 = 0.05, clAlpha = 4.3, alphaStallRad = 16.0.rad(), flatPlateCl = 1.0,
+        cd0 = 0.0095, inducedK = 0.07, machCritical = 0.80, waveDragPeak = 0.06,
+        gearDragCd = 0.018, brakeDragCd = 0.03,
+        flapCl = 0.0, flapCd = 0.0, flapCm = 0.0,
+        cyBeta = -0.3, clBeta = -0.12, clP = -0.40, clR = 0.10, clDa = 0.06, clDr = 0.0,
+        cm0 = 0.0, cmAlpha = -0.15, cmQ = -3.0, cmDe = -0.35,
+        cnBeta = 0.015, cnR = -0.06, cnP = -0.01, cnDa = 0.0, cnDr = 0.03,
+        elevatorMax = 30.0.rad(), aileronMax = 30.0.rad(), rudderMax = 45.0.rad(),
+        engineCount = 4,
+        thrustIdleN = 12000.0, thrustDryN = 308000.0, thrustWetN = 308000.0,
+        ramA = 0.15, ramB = -0.15, spoolSeconds = 4.0, tsfcDry = 1.8e-5, tsfcWet = 1.8e-5,
+        maxPitchRate = 0.25, maxRollRate = 0.9, maxLoadFactor = 2.5, maxMach = 0.95,
+        gear = listOf(
+            GearLeg(Vec3(6.5, 0.0, 2.9), 9.0e5, 1.1e5, 0.45, steerable = true),
+            GearLeg(Vec3(-1.5, -6.0, 2.9), 4.0e6, 4.9e5, 0.5, steerable = false),
+            GearLeg(Vec3(-1.5, 6.0, 2.9), 4.0e6, 4.9e5, 0.5, steerable = false),
+        ),
+        gearTravelS = 7.0,
+        structurePoints = listOf(
+            Vec3(10.6, 0.0, 0.4),
+            Vec3(-10.4, 0.0, 0.3),
+            Vec3(-7.6, -26.2, 0.5), Vec3(-7.6, 26.2, 0.5),
+            Vec3(-9.0, -13.0, 0.4), Vec3(-9.0, 13.0, 0.4),
+            Vec3(0.0, 0.0, 1.3),
+        ),
+        cockpit = Vec3(6.6, -0.6, -1.95),
+        nozzles = listOf(Vec3(-6.6, -3.4, -0.75), Vec3(-6.6, 3.4, -0.75), Vec3(-6.9, -5.0, -0.7), Vec3(-6.9, 5.0, -0.7)),
+        wingtip = Vec3(-8.0, 26.2, 0.5),
+        starts = JET_STARTS, cruiseAltM = 12192.0, cruiseMach = 0.8,
+        rotateSpeedMs = 74.0, climbPitchDeg = 9.0, approachSpeedMs = 70.0,
+        lengthM = 30.0,
+    )
+
+    /**
+     * A Mach 3 strategic reconnaissance jet in the SR-71 class: 32.7 m long, 16.9 m span,
+     * 170 m^2, two 145 kN engines whose inlets turn them into ramjets at speed, so thrust
+     * grows with Mach up to about 3.2. Cruises at 75,000-85,000 ft; can't do much below.
+     */
+    val mach3Recon = AircraftSpec(
+        id = "m3r",
+        name = "Mach 3 reconnaissance jet",
+        description = "Twin-engine reconnaissance jet. Cruises at Mach 3.2 above 75,000 ft; engines work best flat out.",
+        wingAreaM2 = 170.0, spanM = 16.9, chordM = 12.0,
+        emptyMassKg = 30600.0, fuelCapacityKg = 36000.0,
+        ixx = 1.0e6, iyy = 3.5e6, izz = 4.4e6,
+        cl0 = 0.0, clAlpha = 2.6, alphaStallRad = 22.0.rad(), flatPlateCl = 1.0,
+        cd0 = 0.014, inducedK = 0.25, machCritical = 0.85, waveDragPeak = 0.035,
+        gearDragCd = 0.02, brakeDragCd = 0.0,
+        flapCl = 0.0, flapCd = 0.0, flapCm = 0.0,
+        cyBeta = -0.5, clBeta = -0.05, clP = -0.20, clR = 0.04, clDa = 0.05, clDr = 0.003,
+        cm0 = 0.01, cmAlpha = -0.2, cmQ = -4.0, cmDe = -0.35,
+        cnBeta = 0.09, cnR = -0.15, cnP = -0.01, cnDa = 0.0, cnDr = 0.06,
+        elevatorMax = 20.0.rad(), aileronMax = 20.0.rad(), rudderMax = 20.0.rad(),
+        engineCount = 2,
+        thrustIdleN = 12000.0, thrustDryN = 222000.0, thrustWetN = 290000.0,
+        ramCurve = doubleArrayOf(1.0, 1.05, 1.2, 1.6, 2.3, 3.3, 4.6, 4.3, 2.2),
+        spoolSeconds = 3.0, tsfcDry = 2.7e-5, tsfcWet = 6.2e-5,
+        maxPitchRate = 0.3, maxRollRate = 1.4, maxLoadFactor = 3.0, maxMach = 3.3,
+        gear = listOf(
+            GearLeg(Vec3(9.0, 0.0, 2.5), 4.5e5, 5.5e4, 0.4, steerable = true),
+            GearLeg(Vec3(-2.0, -2.5, 2.5), 2.0e6, 2.4e5, 0.45, steerable = false),
+            GearLeg(Vec3(-2.0, 2.5, 2.5), 2.0e6, 2.4e5, 0.45, steerable = false),
+        ),
+        gearTravelS = 6.0,
+        structurePoints = listOf(
+            Vec3(17.0, 0.0, 0.3),
+            Vec3(-15.7, 0.0, 0.0),
+            Vec3(-13.0, -5.4, -3.4), Vec3(-13.0, 5.4, -3.4),
+            Vec3(-12.0, -8.45, 0.2), Vec3(-12.0, 8.45, 0.2),
+            Vec3(-15.0, -5.4, 1.0), Vec3(-15.0, 5.4, 1.0),
+            Vec3(0.0, 0.0, 1.2),
+        ),
+        cockpit = Vec3(11.5, 0.0, -1.3),
+        nozzles = listOf(Vec3(-15.6, -5.4, 0.0), Vec3(-15.6, 5.4, 0.0)),
+        wingtip = Vec3(-12.0, 8.45, 0.2),
+        starts = JET_STARTS, cruiseAltM = 22860.0, cruiseMach = 3.0,
+        rotateSpeedMs = 105.0, climbPitchDeg = 10.0, approachSpeedMs = 88.0,
+        lengthM = 32.7,
+    )
+
+    /**
+     * An eight-engine subsonic heavy bomber in the B-52 class: 56.4 m span, 370 m^2, eight
+     * 76 kN turbofans in four pods. Its wing is set at a high angle on the fuselage and its
+     * main wheels are in tandem under the fuselage, so it can't rotate: it lifts off level.
+     * Small wheels near the wingtips stop the wings touching on the ground.
+     */
+    val heavyBomber = AircraftSpec(
+        id = "hb",
+        name = "Heavy bomber",
+        description = "Eight-engine subsonic bomber. Lifts off level on tandem wheels; slow to roll, steady as a rock.",
+        wingAreaM2 = 370.0, spanM = 56.4, chordM = 7.3,
+        emptyMassKg = 83000.0, fuelCapacityKg = 80000.0,
+        ixx = 1.4e7, iyy = 1.9e7, izz = 3.2e7,
+        cl0 = 0.45, clAlpha = 5.0, alphaStallRad = 14.0.rad(), flatPlateCl = 1.0,
+        cd0 = 0.018, inducedK = 0.046, machCritical = 0.78, waveDragPeak = 0.05,
+        gearDragCd = 0.02, brakeDragCd = 0.04,
+        flapCl = 0.6, flapCd = 0.05, flapCm = -0.06,
+        cyBeta = -0.8, clBeta = -0.08, clP = -0.45, clR = 0.08, clDa = 0.05, clDr = 0.005,
+        cm0 = -0.04, cmAlpha = -0.5, cmQ = -15.0, cmDe = -1.0,
+        cnBeta = 0.11, cnR = -0.18, cnP = -0.03, cnDa = 0.0, cnDr = 0.06,
+        elevatorMax = 20.0.rad(), aileronMax = 25.0.rad(), rudderMax = 20.0.rad(),
+        engineCount = 8,
+        thrustIdleN = 25000.0, thrustDryN = 608000.0, thrustWetN = 608000.0,
+        ramA = 0.1, ramB = -0.15, spoolSeconds = 5.0, tsfcDry = 1.6e-5, tsfcWet = 1.6e-5,
+        maxPitchRate = 0.15, maxRollRate = 0.45, maxLoadFactor = 2.0, maxMach = 0.9,
+        gear = listOf(
+            GearLeg(Vec3(8.5, -1.4, 3.0), 2.1e6, 2.6e5, 0.5, steerable = true),
+            GearLeg(Vec3(8.5, 1.4, 3.0), 2.1e6, 2.6e5, 0.5, steerable = true),
+            GearLeg(Vec3(-5.5, -1.4, 3.0), 3.3e6, 4.1e5, 0.5, steerable = false),
+            GearLeg(Vec3(-5.5, 1.4, 3.0), 3.3e6, 4.1e5, 0.5, steerable = false),
+            GearLeg(Vec3(-4.0, -21.5, 2.62), 3.0e5, 6.0e4, 0.6, steerable = false),
+            GearLeg(Vec3(-4.0, 21.5, 2.62), 3.0e5, 6.0e4, 0.6, steerable = false),
+        ),
+        gearTravelS = 10.0,
+        structurePoints = listOf(
+            Vec3(24.0, 0.0, 0.8),
+            Vec3(-24.0, 0.0, 0.4),
+            Vec3(-22.0, 0.0, -12.0),
+            Vec3(-9.5, -28.2, 0.2), Vec3(-9.5, 28.2, 0.2),
+            Vec3(-1.0, -13.5, 2.5), Vec3(-1.0, 13.5, 2.5),   // outer engine pods
+            Vec3(0.0, 0.0, 2.3),
+        ),
+        cockpit = Vec3(19.6, -0.55, -1.65),
+        nozzles = listOf(
+            Vec3(-1.0, -13.5, 2.0), Vec3(-1.0, 13.5, 2.0), Vec3(2.8, -7.2, 2.0), Vec3(2.8, 7.2, 2.0),
+        ),
+        wingtip = Vec3(-11.0, 28.2, 0.2),
+        starts = JET_STARTS, cruiseAltM = 10668.0, cruiseMach = 0.78,
+        rotateSpeedMs = 999.0, climbPitchDeg = 5.0, approachSpeedMs = 70.0,
+        lengthM = 48.5,
+    )
+
+    /**
+     * A rocket-powered research plane in the X-15 class, dropped from under a carrier's wing
+     * at 45,000 ft: 15.5 m long, 6.8 m span, one rocket of 254 kN at sea level and 311 kN in
+     * a vacuum, about 80 seconds of propellant. Mach 6, or the edge of space. Above the air,
+     * small hydrogen-peroxide thrusters turn it. It lands gliding, on skids and a nose wheel.
+     */
+    val rocketPlane = AircraftSpec(
+        id = "rp",
+        name = "Rocket plane",
+        description = "Air-launched rocket research plane. 80 s of thrust: Mach 6, or 300,000 ft. Lands as a glider.",
+        wingAreaM2 = 18.6, spanM = 6.8, chordM = 2.9,
+        emptyMassKg = 6800.0, fuelCapacityKg = 8200.0,
+        ixx = 5000.0, iyy = 90000.0, izz = 92000.0,
+        cl0 = 0.0, clAlpha = 3.5, alphaStallRad = 25.0.rad(), flatPlateCl = 1.0,
+        cd0 = 0.02, inducedK = 0.30, machCritical = 0.85, waveDragPeak = 0.06,
+        gearDragCd = 0.015, brakeDragCd = 0.08,
+        flapCl = 0.3, flapCd = 0.02, flapCm = -0.02,
+        cyBeta = -1.0, clBeta = -0.03, clP = -0.25, clR = 0.05, clDa = 0.06, clDr = 0.002,
+        cm0 = 0.0, cmAlpha = -0.4, cmQ = -5.0, cmDe = -0.7,
+        cnBeta = 0.15, cnR = -0.30, cnP = -0.01, cnDa = 0.0, cnDr = 0.07,
+        elevatorMax = 25.0.rad(), aileronMax = 15.0.rad(), rudderMax = 20.0.rad(),
+        engineKind = EngineKind.ROCKET, engineCount = 1,
+        thrustIdleN = 0.0, thrustDryN = 254000.0, thrustWetN = 311000.0,
+        spoolSeconds = 0.4, tsfcDry = 3.69e-4, tsfcWet = 3.69e-4,
+        maxPitchRate = 0.5, maxRollRate = 2.0, maxLoadFactor = 7.3, maxMach = 7.0,
+        reactionControl = Vec3(4000.0, 12000.0, 12000.0),
+        gear = listOf(
+            GearLeg(Vec3(5.6, 0.0, 1.35), 2.0e5, 2.0e4, 0.3, steerable = true),
+            GearLeg(Vec3(-5.4, -1.5, 1.35), 3.0e5, 2.7e4, 0.3, steerable = false, skid = true),
+            GearLeg(Vec3(-5.4, 1.5, 1.35), 3.0e5, 2.7e4, 0.3, steerable = false, skid = true),
+        ),
+        gearTravelS = 1.5,
+        structurePoints = listOf(
+            Vec3(7.8, 0.0, 0.3),
+            Vec3(-7.6, 0.0, 0.5),
+            Vec3(-6.8, 0.0, -2.4),
+            Vec3(-2.6, -3.4, 0.2), Vec3(-2.6, 3.4, 0.2),
+            Vec3(-6.6, -2.9, 0.75), Vec3(-6.6, 2.9, 0.75),
+            Vec3(0.0, 0.0, 0.75),
+        ),
+        cockpit = Vec3(4.9, 0.0, -0.85),
+        nozzles = listOf(Vec3(-7.8, 0.0, 0.0)),
+        wingtip = Vec3(-2.9, 3.4, 0.2),
+        starts = listOf(StartPoint.DROP, StartPoint.HIGH_FAST, StartPoint.APPROACH),
+        cruiseAltM = 61000.0, cruiseMach = 5.0,
+        rotateSpeedMs = 999.0, climbPitchDeg = 0.0, approachSpeedMs = 120.0,
+        approachGlideDeg = 12.0, approachFuelFraction = 0.0,
+        lengthM = 15.5,
+    )
+
+    val all = listOf(stealthFighter, swingWingBomber, flyingWingBomber, mach3Recon, heavyBomber, rocketPlane)
+
+    fun byId(id: String?): AircraftSpec = all.firstOrNull { it.id == id } ?: stealthFighter
 }

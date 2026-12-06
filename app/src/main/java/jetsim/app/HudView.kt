@@ -13,6 +13,7 @@ import android.os.Build
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
+import jetsim.physics.FlightSim
 import jetsim.physics.PilotInput
 import jetsim.physics.StartPoint
 import jetsim.physics.Telemetry
@@ -157,10 +158,11 @@ class HudView(
     }
 
     private fun applyStart(start: StartPoint) {
-        throttle = start.throttle
+        val spec = FlightSession.sim.spec
+        throttle = FlightSim.startThrottle(spec, start)
         brakes = start.brakes
         speedBrake = false
-        flaps = start.flaps
+        flaps = FlightSim.startFlaps(spec, start)
         tilt.calibrate()
         FlightSession.commands += Command.Reset(start)
         FlightSession.paused = false
@@ -673,7 +675,8 @@ class HudView(
     private fun mainEntries(t: Telemetry): List<Entry> {
         val e = mutableListOf<Entry>()
         if (!t.crashed) e += Entry("Resume") { FlightSession.paused = false }
-        for (s in StartPoint.entries) e += Entry(s.label) { applyStart(s) }
+        val spec = FlightSession.sim.spec
+        for (s in spec.starts) e += Entry(spec.startLabel(s)) { applyStart(s) }
         e += Entry("Centre the tilt here") { tilt.calibrate() }
         e += Entry("Settings") { page = Page.SETTINGS }
         val update = FlightSession.update

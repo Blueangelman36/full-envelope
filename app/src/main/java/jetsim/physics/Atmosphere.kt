@@ -17,6 +17,7 @@ object Atmosphere {
     const val SEA_LEVEL_PRESSURE = 101325.0
     const val SEA_LEVEL_DENSITY = 1.225
     val SEA_LEVEL_SOUND = sqrt(GAMMA * R * 288.15)
+    private const val TOP = 84000.0
 
     class State(val temperature: Double, val pressure: Double, val density: Double, val speedOfSound: Double)
 
@@ -31,9 +32,18 @@ object Atmosphere {
         doubleArrayOf(71000.0, 214.65, -0.002, 3.956420),
     )
 
-    /** Conditions at a geometric altitude in metres. */
+    /**
+     * Conditions at a geometric altitude in metres. Above the standard's 84 km top, the
+     * temperature is held and pressure and density keep falling with a 5.5 km scale height,
+     * close enough for a rocket plane coasting to 100 km.
+     */
     fun at(altitudeM: Double): State {
-        val z = altitudeM.coerceIn(-2000.0, 84000.0)
+        if (altitudeM > TOP) {
+            val top = at(TOP)
+            val f = exp(-(altitudeM - TOP) / 5500.0)
+            return State(top.temperature, top.pressure * f, top.density * f, top.speedOfSound)
+        }
+        val z = altitudeM.coerceAtLeast(-2000.0)
         val h = EARTH_RADIUS * z / (EARTH_RADIUS + z)
         var i = layers.size - 1
         while (i > 0 && h < layers[i][0]) i--
