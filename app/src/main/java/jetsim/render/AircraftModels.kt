@@ -42,6 +42,7 @@ object AircraftModels {
         "swb" -> AircraftModel(ModelBombers.swingWing(spec), SkinStyle(2.2f, 0.27f, 0.22f, 1.0f), flameWidth = 1.3, flameLength = 1.3)
         "fwb" -> AircraftModel(ModelBombers.flyingWing(spec), SkinStyle(3.4f, 0.69f, 0.26f, 0.8f))
         "m3r" -> AircraftModel(ModelHighSpeed.mach3(spec), SkinStyle(1.9f, 0.0f, 0.20f, 1.3f), flameWidth = 1.7, flameLength = 1.8)
+        "m3b" -> AircraftModel(ModelMach3Bomber.build(spec), SkinStyle(2.6f, 0.0f, 0.26f, 0.45f), flameWidth = 1.35, flameLength = 1.7)
         "hb" -> AircraftModel(ModelBombers.heavy(spec), SkinStyle(2.4f, 0.74f, 0.18f, 1.2f))
         "rp" -> AircraftModel(ModelHighSpeed.rocket(spec), SkinStyle(1.0f, 0.62f, 0.24f, 1.1f), flameWidth = 1.1, flameLength = 2.2)
         else -> AircraftModel(ModelFighter.build(spec), SkinStyle(1.5f, 0.88f, 0.24f, 0.7f, twoGreys = true))

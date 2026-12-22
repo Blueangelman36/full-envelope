@@ -38,6 +38,8 @@ data class SweepSpec(
     val spanM: Double,
     val clP: Double,
     val ixx: Double,
+    /** Not the whole wing sweeping back but its tips folding down: [forwardDeg] and [aftDeg] are how far. */
+    val foldingTips: Boolean = false,
 )
 
 /**
@@ -429,6 +431,68 @@ object Aircraft {
     ).balancedAt(Vec3(-4.7, 0.0, 0.0))
 
     /**
+     * A six-engine Mach 3 bomber in the XB-70 class: 57.6 m long, 32 m span, a 585 m^2 delta
+     * wing, a canard, two fins, and six 133 kN afterburning engines side by side in one box
+     * under the wing. The wingtips fold down as it goes supersonic, 25 degrees and then 65,
+     * which steadies it and traps its own shock wave's pressure under the wing. It takes off
+     * and lands fast, like the real one, which used a longer runway than this airfield's:
+     * here it carries 100 of its 136 tonnes of fuel.
+     */
+    val mach3Bomber = AircraftSpec(
+        id = "m3b",
+        name = "Mach 3 bomber",
+        description = "Six-engine delta with folding wingtips. Mach 3 at 73,000 ft; big, fast and heavy to land.",
+        wingAreaM2 = 585.0, spanM = 32.0, chordM = 23.9,
+        emptyMassKg = 115000.0, fuelCapacityKg = 100000.0,
+        ixx = 2.4e6, iyy = 2.7e7, izz = 3.0e7,
+        cl0 = 0.02, clAlpha = 2.5, alphaStallRad = 24.0.rad(), flatPlateCl = 1.0,
+        cd0 = 0.0085, inducedK = 0.24, machCritical = 0.90, waveDragPeak = 0.0075,
+        gearDragCd = 0.012, brakeDragCd = 0.0,
+        // The canard's own flaps: they lift the nose, so the elevons can go down and lift too.
+        flapCl = 0.10, flapCd = 0.008, flapCm = 0.0,
+        cyBeta = -0.4, clBeta = -0.04, clP = -0.18, clR = 0.05, clDa = 0.04, clDr = 0.002,
+        cm0 = 0.0, cmAlpha = -0.06, cmQ = -1.6, cmDe = -0.22,
+        cnBeta = 0.08, cnR = -0.18, cnP = -0.01, cnDa = 0.0, cnDr = 0.05,
+        elevatorMax = 25.0.rad(), aileronMax = 25.0.rad(), rudderMax = 12.0.rad(),
+        engineCount = 6,
+        thrustIdleN = 30000.0, thrustDryN = 530000.0, thrustWetN = 800000.0,
+        ramCurve = doubleArrayOf(1.0, 1.05, 1.2, 1.6, 2.2, 3.0, 3.8, 2.6, 1.2),
+        spoolSeconds = 3.5, tsfcDry = 2.2e-5, tsfcWet = 5.1e-5,
+        maxPitchRate = 0.2, maxRollRate = 0.8, maxLoadFactor = 2.5, maxMach = 3.1, maxEquivalentKt = 560.0,
+        sweep = SweepSpec(
+            forwardDeg = 0.0, aftDeg = 65.0, travelS = 14.0,
+            clAlpha = 2.3, alphaStallRad = 24.0.rad(), cd0 = 0.0085, inducedK = 0.24,
+            machCritical = 0.90, waveDragPeak = 0.0075, spanM = 27.0, clP = -0.15, ixx = 2.1e6,
+            foldingTips = true,
+        ),
+        gear = listOf(
+            GearLeg(Vec3(1.9, 0.0, 4.80), 1.4e6, 2.0e5, 0.5, steerable = true),
+            GearLeg(Vec3(-12.1, -3.53, 4.84), 3.9e6, 6.1e5, 0.55, steerable = false),
+            GearLeg(Vec3(-12.1, 3.53, 4.84), 3.9e6, 6.1e5, 0.55, steerable = false),
+        ),
+        gearTravelS = 9.0,
+        structurePoints = listOf(
+            Vec3(29.1, 0.0, -0.34),   // nose boom
+            Vec3(17.5, 0.0, -2.60), Vec3(7.5, 0.0, -2.57),   // cabin roof
+            Vec3(15.5, -4.39, -1.85), Vec3(15.5, 4.39, -1.85),   // canard
+            Vec3(-1.27, -0.33, 2.38), Vec3(-1.27, 0.33, 2.38),   // the fairing under the intakes
+            Vec3(-18.0, -4.3, 1.93), Vec3(-18.0, 4.3, 1.93),   // engine box
+            Vec3(-26.6, -3.63, 1.56), Vec3(-26.6, 3.63, 1.56),   // nozzles
+            Vec3(-28.6, -4.39, -4.83), Vec3(-28.6, 4.39, -4.83),   // fins
+            Vec3(-27.0, -16.0, 0.2), Vec3(-27.0, 16.0, 0.2), Vec3(-28.04, -16.0, 0.2), Vec3(-28.04, 16.0, 0.2),   // wingtips
+        ),
+        cockpit = Vec3(20.1, -0.5, -1.80),
+        nozzles = listOf(
+            Vec3(-26.6, -3.63, 1.0), Vec3(-26.6, 3.63, 1.0), Vec3(-26.6, -2.18, 1.0), Vec3(-26.6, 2.18, 1.0),
+            Vec3(-26.6, -0.73, 1.0), Vec3(-26.6, 0.73, 1.0),
+        ),
+        wingtip = Vec3(-28.0, 16.0, 0.2),
+        starts = JET_STARTS, cruiseAltM = 22250.0, cruiseMach = 3.0,
+        rotateSpeedMs = 95.0, climbPitchDeg = 9.0, approachSpeedMs = 95.0,
+        lengthM = 57.6,
+    ).balancedAt(Vec3(-10.3, 0.0, 0.0))
+
+    /**
      * An eight-engine subsonic heavy bomber in the B-52 class: 56.4 m span, 370 m^2, eight
      * 76 kN turbofans in four pods. Its wing is set at a high angle on the fuselage and its
      * main wheels are in tandem under the fuselage, so it can't rotate: it lifts off level.
@@ -536,7 +600,7 @@ object Aircraft {
         lengthM = 15.5,
     ).balancedAt(Vec3(-1.6, 0.0, 0.0))
 
-    val all = listOf(stealthFighter, swingWingBomber, flyingWingBomber, mach3Recon, heavyBomber, rocketPlane)
+    val all = listOf(stealthFighter, swingWingBomber, flyingWingBomber, mach3Recon, mach3Bomber, heavyBomber, rocketPlane)
 
     fun byId(id: String?): AircraftSpec = all.firstOrNull { it.id == id } ?: stealthFighter
 }

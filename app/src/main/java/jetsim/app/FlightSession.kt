@@ -5,6 +5,7 @@ import jetsim.physics.FlightSim
 import jetsim.physics.PilotInput
 import jetsim.physics.StartPoint
 import jetsim.physics.Telemetry
+import jetsim.render.AirportSight
 import java.util.concurrent.ConcurrentLinkedQueue
 
 /** Camera views, in the order the VIEW button cycles through them. */
@@ -53,6 +54,9 @@ object FlightSession {
 
     /** The user's settings; replaced whole when one changes. */
     @Volatile var settings = Settings()
+
+    /** Where the airfield is, and where it is in the picture; null when the marker is off. */
+    @Volatile var airport: AirportSight? = null
 
     /** Frames drawn per second, measured by the GL thread over the last half second. */
     @Volatile var frameRate = 0.0

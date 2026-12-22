@@ -1,6 +1,7 @@
 package jetsim.physics
 
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -31,6 +32,7 @@ class AircraftTest(named: Named) {
             "swb" to 1.05..1.6,
             "fwb" to 0.84..1.0,
             "m3r" to 2.95..3.6,
+            "m3b" to 2.85..3.3,
             "hb" to 0.80..0.96,
         )
     }
@@ -371,6 +373,15 @@ class AircraftTest(named: Named) {
         val slow = s.telemetry().wingSweep
         s.fly(90.0) { t -> PilotInput(throttle = 1.0, pitch = altitudeHold(t, 10000.0), roll = holdWings(t)) }
         val fast = s.telemetry()
+        if (spec.sweep!!.foldingTips) {
+            // Folding wingtips: flat to take off, part way down near Mach 1, all the way at the Mach 3 start.
+            val cruise = sim(StartPoint.HIGH_FAST).telemetry().wingSweep * 65
+            println("[${spec.name}] tips down %.0f deg at the 10,000 ft start, %.0f at Mach %.2f, %.0f in the Mach 3 cruise".format(slow * 65, fast.wingSweep * 65, fast.mach, cruise))
+            assertEquals("tips near Mach 1.1", 25.0, fast.wingSweep * 65, 3.0)
+            assertEquals("tips at Mach 3", 65.0, cruise, 0.5)
+            assertEquals("tips on the runway", 0.0, sim(StartPoint.RUNWAY).telemetry().wingSweep, 0.0)
+            return
+        }
         val approach = sim(StartPoint.APPROACH).telemetry().wingSweep
         println("[${spec.name}] sweep %.2f at the 10,000 ft start, %.2f at Mach %.2f, %.2f on approach".format(slow, fast.wingSweep, fast.mach, approach))
         assertTrue("wings should sweep back past Mach 0.9, at ${fast.wingSweep} (Mach ${fast.mach})", fast.mach < 0.9 || fast.wingSweep > 0.8)

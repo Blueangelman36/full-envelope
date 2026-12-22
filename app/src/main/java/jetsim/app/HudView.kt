@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Build
@@ -20,6 +21,7 @@ import jetsim.physics.FlightSim
 import jetsim.physics.PilotInput
 import jetsim.physics.StartPoint
 import jetsim.physics.Telemetry
+import jetsim.render.AirportSight
 import jetsim.render.SceneRenderer
 import kotlin.math.abs
 import kotlin.math.asin
@@ -113,12 +115,15 @@ class HudView(
     private val hudColor = Color.rgb(108, 255, 138)
     private val warnColor = Color.rgb(255, 70, 60)
     private val amberColor = Color.rgb(255, 192, 64)
+    /** The airport marker's own colour, so it is never taken for a flight instrument. */
+    private val airportColor = Color.rgb(96, 214, 255)
 
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = hudColor; strokeCap = Paint.Cap.ROUND }
     private val dashed = Paint(line)
     /** Drawn under the thin HUD lines so they stay readable over snow and cloud. */
     private val halo = Paint(line).apply { color = Color.argb(70, 0, 0, 0) }
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = hudColor; typeface = Typeface.MONOSPACE }
+    private val path = Path()
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val shadowText = Paint(text)
 
@@ -437,8 +442,11 @@ class HudView(
 
         // From a fixed camera the pitch ladder lines up with nothing, so a small dial replaces it.
         val fixedCamera = FlightSession.view == CameraView.FLYBY || FlightSession.view == CameraView.TOWER
+        val airport = FlightSession.airport?.takeIf { settings.showAirport && !t.onGround }
+        if (airport != null) drawRunway(canvas, airport)
         if (fixedCamera) drawAttitudeDial(canvas, t) else drawAttitude(canvas, t)
         drawHeading(canvas, t)
+        if (airport != null) drawAirportPointer(canvas, t, airport)
         drawSpeedAndAltitude(canvas, t)
         drawWarnings(canvas, t, if (fixedCamera) DIAL_BOTTOM + 1.8f else WARNINGS_Y)
         drawThrottle(canvas, t)
@@ -572,8 +580,8 @@ class HudView(
     private fun drawHeading(canvas: Canvas, t: Telemetry) {
         val cx = width / 2f
         val top = margin + unit * 0.4f
-        val span = width * 0.18f
-        val ppd = unit * 0.45f
+        val span = width * TAPE_SPAN
+        val ppd = unit * TAPE_DEGREE
         val base = (floor(t.headingDeg / 5) * 5).toInt()
         for (k in -8..8) {
             val hdg = base + k * 5
@@ -590,6 +598,67 @@ class HudView(
         val hd = t.headingDeg.roundToInt() % 360
         label(canvas, "%03d".format(hd), cx, top + unit * 2.9f)
         seg(canvas, cx, top + unit * 1.75f, cx, top + unit * 2.05f)
+    }
+
+    /**
+     * The runway's outline over the picture, with a caret above it while it is too small to
+     * see. The word is narrow enough for the gap in the pitch ladder, where it is on final.
+     */
+    private fun drawRunway(canvas: Canvas, a: AirportSight) {
+        val c = a.corners ?: return
+        fun x(i: Int) = (c[2 * i] + 1) * width / 2
+        fun y(i: Int) = (1 - c[2 * i + 1]) * height / 2
+        val mx = (x(0) + x(1) + x(2) + x(3)) / 4
+        val my = (y(0) + y(1) + y(2) + y(3)) / 4
+        if (mx < 0 || mx > width || my < 0 || my > height) return
+        path.rewind()
+        path.moveTo(x(0), y(0))
+        for (i in 1..3) path.lineTo(x(i), y(i))
+        path.close()
+        line.color = airportColor
+        canvas.drawPath(path, halo)
+        canvas.drawPath(path, line)
+        if (a.distanceM > AIRPORT_CLOSE_M) {
+            val tip = min(min(y(0), y(1)), min(y(2), y(3))) - unit * 0.25f
+            caret(canvas, mx, tip, 0f, unit * 0.45f)
+            label(canvas, "AIRPORT", mx, tip - unit * 0.95f, color = airportColor, size = baseText * 0.7f)
+        }
+        line.color = hudColor
+    }
+
+    /** A solid arrowhead with its point at ([x], [y]), turned [turnDeg] clockwise from pointing down. */
+    private fun caret(canvas: Canvas, x: Float, y: Float, turnDeg: Float, size: Float) {
+        canvas.save()
+        canvas.rotate(turnDeg, x, y)
+        path.rewind()
+        path.moveTo(x, y)
+        path.lineTo(x - size * 0.8f, y - size * 1.4f)
+        path.lineTo(x + size * 0.8f, y - size * 1.4f)
+        path.close()
+        fill.color = airportColor
+        canvas.drawPath(path, halo)
+        canvas.drawPath(path, fill)
+        canvas.restore()
+    }
+
+    /**
+     * Which way to turn for the airport: a caret on the heading tape at its bearing, or at the
+     * tape's end pointing the shorter way round when it is off the tape. Its distance is
+     * beside the heading.
+     */
+    private fun drawAirportPointer(canvas: Canvas, t: Telemetry, a: AirportSight) {
+        val cx = width / 2f
+        val top = margin + unit * 0.4f
+        val turn = ((a.bearingDeg - t.headingDeg + 540.0) % 360.0) - 180.0
+        val offset = (turn * unit * TAPE_DEGREE).toFloat()
+        val span = width * TAPE_SPAN
+        if (abs(offset) <= span) caret(canvas, cx + offset, top + unit * 1.75f, 180f, unit * 0.38f)
+        else if (offset < 0) caret(canvas, cx - span - unit * 1.1f, top + unit * 1.35f, 90f, unit * 0.45f)
+        else caret(canvas, cx + span + unit * 1.1f, top + unit * 1.35f, -90f, unit * 0.45f)
+        val metric = settings.units == Units.METRIC
+        val far = a.distanceM / (if (metric) 1000.0 else 1852.0)
+        label(canvas, (if (far < 9.95) "%.1f" else "%,.0f").format(far) + (if (metric) " km" else " NM"), cx + unit * 1.6f, top + unit * 2.9f,
+            color = airportColor, size = baseText * 0.8f, align = Paint.Align.LEFT)
     }
 
     private fun box(canvas: Canvas, x: Float, y: Float, w: Float, h: Float) {
@@ -856,6 +925,7 @@ class HudView(
             Entry("Graphics: ${s.graphics.label}") { change(s.copy(graphics = s.graphics.next())) },
             Entry("Time of day: ${s.timeOfDay.label}") { change(s.copy(timeOfDay = s.timeOfDay.next())) },
             Entry("Units: ${s.units.label}") { change(s.copy(units = s.units.next())) },
+            Entry(if (s.showAirport) "Airport marker: on" else "Airport marker: off") { change(s.copy(showAirport = !s.showAirport)) },
             Entry(if (s.showFrameRate) "Frame rate: shown" else "Frame rate: hidden") { change(s.copy(showFrameRate = !s.showFrameRate)) },
             Entry(if (s.checkForUpdates) "Update check at start: on" else "Update check at start: off") {
                 val on = !s.checkForUpdates
@@ -892,6 +962,11 @@ class HudView(
         const val ALTITUDE_BOX = 4.6f
         const val WARNINGS_Y = 5.7f
         const val LADDER_TOP = 6.3f
+        /** The heading tape: units to a degree, and how far it runs each side as a share of the width. */
+        const val TAPE_DEGREE = 0.45f
+        const val TAPE_SPAN = 0.18f
+        /** Nearer than this the runway is plain to see, and only its outline is drawn. */
+        const val AIRPORT_CLOSE_M = 3500.0
         const val DIAL_RADIUS = 1.9f
         const val DIAL_BOTTOM = 8.4f
     }

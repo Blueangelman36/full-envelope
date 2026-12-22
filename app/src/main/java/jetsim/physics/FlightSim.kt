@@ -124,9 +124,18 @@ class FlightSim(val spec: AircraftSpec) {
         private fun rollNorm(s: AircraftSpec) = (s.ixx / (s.wingAreaM2 * s.spanM * abs(s.clDa))) / 707.0
         private fun yawNorm(s: AircraftSpec) = (s.izz / (s.wingAreaM2 * s.spanM * abs(s.cnDr).coerceAtLeast(0.01))) / 4006.0
 
-        /** Where the wings of a swing-wing aircraft go by themselves: forward slow or with flaps or gear out, back as Mach rises. */
-        fun sweepSchedule(spec: AircraftSpec, mach: Double, flapsOrGear: Boolean): Double =
-            if (spec.sweep == null || flapsOrGear) 0.0 else smoothstep(0.55, 0.92, mach)
+        /**
+         * Where the wings of a swing-wing aircraft go by themselves: forward slow or with flaps
+         * or gear out, back as Mach rises. Folding wingtips go down in two stages instead: 25
+         * degrees on the way to Mach 1, all the way past about Mach 1.4.
+         */
+        fun sweepSchedule(spec: AircraftSpec, mach: Double, flapsOrGear: Boolean): Double {
+            val w = spec.sweep ?: return 0.0
+            if (flapsOrGear) return 0.0
+            if (!w.foldingTips) return smoothstep(0.55, 0.92, mach)
+            val half = 25.0 / w.aftDeg
+            return half * smoothstep(0.60, 0.95, mach) + (1 - half) * smoothstep(1.30, 1.50, mach)
+        }
 
         /**
          * Thrust of all engines together, given where the engine is spooled to ([dry] 0..1
@@ -543,8 +552,7 @@ class FlightSim(val spec: AircraftSpec) {
         val dry = (spec.thrustIdleN + (spec.thrustDryN - spec.thrustIdleN) * engineDry) * f
         val wet = (spec.thrustWetN - spec.thrustDryN) * engineWet * f
         // The afterburner's own share of the fuel is what is left of the full figure for the
-        // whole engine: about half as much thrust
-        // again for about four times the flow.
+        // whole engine: about half as much thrust again for about four times the flow.
         val sfcDry = spec.tsfcDry * sfcFactor(mach, atm, 0.33)
         val sfcWet = spec.tsfcWet * sfcFactor(mach, atm, 0.15)
         val flow = dry * sfcDry + (spec.thrustWetN * sfcWet - spec.thrustDryN * sfcDry) * engineWet * f

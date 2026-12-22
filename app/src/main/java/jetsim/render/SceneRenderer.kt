@@ -339,6 +339,8 @@ class SceneRenderer : GLSurfaceView.Renderer {
         val eye = if (-cam.eye.z < groundUnderEye + 1.5) Vec3(cam.eye.x, cam.eye.y, -(groundUnderEye + 1.5)) else cam.eye
         val altitude = -eye.z
         setAtmosphere(altitude)
+        FlightSession.airport = if (!FlightSession.settings.showAirport) null
+        else AirportSight.from(t.position, eye, cam.forward, cam.up, cam.fovDeg.toDouble(), width.toDouble() / height)
 
         // Out to the horizon, which is over 1,000 km away from a rocket plane's peak.
         val reach = max(MIN_REACH, 1.15 * sqrt(2 * EARTH_RADIUS * max(altitude, 0.0)))
@@ -604,6 +606,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
             PartKind.FLAP -> Math.toRadians(30.0) * t.flapPosition
             PartKind.ELEVON -> t.elevatorRad - side * t.aileronRad
             PartKind.ELEVATOR -> t.elevatorRad
+            PartKind.WINGTIP -> side * sweepRad
             PartKind.SPOILER -> -Math.toRadians(45.0 * rollShare + 40.0 * t.speedBrakePosition).coerceAtMost(Math.toRadians(60.0))
             PartKind.DRAG_RUDDER_UPPER -> -beak
             PartKind.DRAG_RUDDER_LOWER -> beak

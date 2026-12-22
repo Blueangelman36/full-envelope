@@ -9,6 +9,7 @@ import java.awt.Font
 import java.awt.image.BufferedImage
 import java.io.File
 import javax.imageio.ImageIO
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
@@ -24,7 +25,7 @@ class ModelPreviewTest {
     private class Pose(val name: String, val gear: Double, val flaps: Double, val brake: Double, val sweep: Double, val elevator: Double, val aileron: Double, val rudder: Double)
 
     private val rest = Pose("at rest", 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
-    private val moved = Pose("gear up, flaps and brakes out, wings back, stick back and right", 0.0, 1.0, 1.0, 1.0, -0.25, 0.2, 0.2)
+    private val moved = Pose("gear up, flaps and brakes out, wings back or folded, stick back and right", 0.0, 1.0, 1.0, 1.0, -0.25, 0.2, 0.2)
 
     /** Turns [p] about the axis [axis] through [pivot] by [angle] radians (right-hand rule). */
     private fun rotate(p: Vec3, pivot: Vec3, axis: Vec3, angle: Double): Vec3 {
@@ -53,6 +54,7 @@ class ModelPreviewTest {
             PartKind.DRAG_RUDDER_UPPER -> -beak
             PartKind.DRAG_RUDDER_LOWER -> beak
             PartKind.RUDDER -> -pose.rudder
+            PartKind.WINGTIP -> side * spec.sweep!!.let { Math.toRadians((it.aftDeg - it.forwardDeg) * pose.sweep) }
             PartKind.SPEED_BRAKE -> -Math.toRadians(55.0) * pose.brake
             PartKind.NOSE_GEAR, PartKind.MAIN_GEAR -> if (pose.gear < 0.01) null else part.travel * retract
             PartKind.NOSE_DOOR, PartKind.MAIN_DOOR -> part.travel * min(1.0, pose.gear * 5)
@@ -186,7 +188,8 @@ class ModelPreviewTest {
             val g = img.createGraphics()
             g.color = Color(200, 214, 228)
             g.fillRect(0, 0, img.width, img.height)
-            val span = max(spec.lengthM, spec.spanM) * 1.08
+            // The pictures are centred on the centre of gravity, which can be far from the middle.
+            val span = max(max(spec.lengthM, spec.spanM), 2 * spec.structurePoints.maxOf { abs(it.x) }) * 1.08
             for ((row, pose) in listOf(rest, moved).withIndex()) {
                 val tris = triangles(spec, pose)
                 val views = listOf(-35.0 to 25.0, -90.0 to 0.0, 0.0 to 89.9, 180.0 to 8.0)

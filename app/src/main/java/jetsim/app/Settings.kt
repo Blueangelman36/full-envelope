@@ -34,6 +34,8 @@ data class Settings(
     val timeOfDay: TimeOfDay = TimeOfDay.MIDDAY,
     val units: Units = Units.IMPERIAL,
     val showFrameRate: Boolean = false,
+    /** Marks the runway on the HUD, with its distance and which way to turn. */
+    val showAirport: Boolean = true,
     val checkForUpdates: Boolean = true,
     /** The aircraft flown last ([jetsim.physics.AircraftSpec.id]); an unknown id means the fighter. */
     val aircraft: String = "asf",
@@ -48,6 +50,7 @@ data class Settings(
             .putString("timeOfDay", timeOfDay.name)
             .putString("units", units.name)
             .putBoolean("showFrameRate", showFrameRate)
+            .putBoolean("showAirport", showAirport)
             .putBoolean("checkForUpdates", checkForUpdates)
             .putString("aircraft", aircraft)
             .apply()
@@ -64,6 +67,7 @@ data class Settings(
                 timeOfDay = enumOr(prefs.getString("timeOfDay", null), d.timeOfDay),
                 units = enumOr(prefs.getString("units", null), d.units),
                 showFrameRate = prefs.getBoolean("showFrameRate", d.showFrameRate),
+                showAirport = prefs.getBoolean("showAirport", d.showAirport),
                 checkForUpdates = prefs.getBoolean("checkForUpdates", d.checkForUpdates),
                 aircraft = prefs.getString("aircraft", null) ?: d.aircraft,
             )

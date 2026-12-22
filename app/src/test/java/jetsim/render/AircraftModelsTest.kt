@@ -73,7 +73,7 @@ class AircraftModelsTest {
      */
     @Test
     fun theCrashPointsFollowTheModel() {
-        val fixed = setOf(PartKind.BODY, PartKind.NOSE, PartKind.CANOPY, PartKind.STAB, PartKind.RUDDER, PartKind.AILERON, PartKind.FLAPERON, PartKind.ELEVON, PartKind.ELEVATOR)
+        val fixed = setOf(PartKind.BODY, PartKind.NOSE, PartKind.CANOPY, PartKind.STAB, PartKind.RUDDER, PartKind.AILERON, PartKind.FLAPERON, PartKind.ELEVON, PartKind.ELEVATOR, PartKind.WINGTIP)
         for (spec in Aircraft.all) {
             val skin = AircraftModels.build(spec).parts.filter { it.kind in fixed }.map { it.mesh }
             var most = 0.0

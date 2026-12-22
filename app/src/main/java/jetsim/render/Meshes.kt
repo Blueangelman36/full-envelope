@@ -136,7 +136,10 @@ enum class PartKind {
     /** The fuselage around and ahead of the cockpit: left out in the cockpit view, where the camera is inside it. */
     NOSE,
     STAB, FLAPERON, AILERON, LEADING_EDGE_FLAP, RUDDER, SPEED_BRAKE,
-    FLAP, ELEVON, ELEVATOR, SPOILER, DRAG_RUDDER_UPPER, DRAG_RUDDER_LOWER,
+    FLAP, ELEVON, ELEVATOR,
+    /** The outer wing of an aircraft whose tips fold down: it turns with the "sweep". */
+    WINGTIP,
+    SPOILER, DRAG_RUDDER_UPPER, DRAG_RUDDER_LOWER,
     NOSE_GEAR, MAIN_GEAR, NOSE_DOOR, MAIN_DOOR,
     STROBES, NOZZLE_GLOW,
 }
