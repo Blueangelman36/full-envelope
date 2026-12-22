@@ -45,6 +45,8 @@ data class Telemetry(
     val groundHeightM: Double,
     val calibratedKt: Double,
     val trueKt: Double,
+    /** True airspeed scaled to sea-level density: what the airframe feels. Speed limits are set in it. */
+    val equivalentKt: Double,
     val groundKt: Double,
     val mach: Double,
     val verticalSpeedFpm: Double,
@@ -316,7 +318,7 @@ class FlightSim(val spec: AircraftSpec) {
         val q = 0.5 * atm.density * c.speedMs * c.speedMs
         val s = spec.swept(sweepSchedule(spec, mach, flaps > 0.0 || c.gear))
         val cl = massKg * G * kotlin.math.cos(gamma) / (q * s.wingAreaM2)
-        val alpha = ((cl - s.cl0 - s.flapCl * flaps) / (s.clAlpha * Aero.liftSlopeFactor(mach))).coerceIn(-0.05, 15.0.rad())
+        val alpha = ((cl - s.cl0 - s.flapCl * flaps) / (s.clAlpha * Aero.liftSlopeFactor(s, mach))).coerceIn(-0.05, 15.0.rad())
         attitude = Quat.fromEuler(0.0, gamma + alpha, 0.0)
         gearDown = c.gear
         if (spec.engineKind == EngineKind.ROCKET) {
@@ -362,7 +364,7 @@ class FlightSim(val spec: AircraftSpec) {
         actuators(dt, airVelBody.length() / atm.speedOfSound, atm)
         val surfaces = flightControls(airVelBody, atm)
         lastSurfaces = surfaces
-        val aero = Aero.compute(aeroSpec, airVelBody, omega, atm, surfaces, gearPosition, speedBrakePosition, flapPosition)
+        val aero = Aero.compute(aeroSpec, airVelBody, omega, atm, surfaces, gearPosition, speedBrakePosition, flapPosition, groundEffect())
         lastAero = aero
 
         val thrust = engine(dt, atm, aero.mach)
@@ -399,6 +401,11 @@ class FlightSim(val spec: AircraftSpec) {
         if (!position.isFinite() || !velocity.isFinite() || !omega.isFinite()) {
             crash("Simulation fault")
         }
+    }
+
+    private fun groundEffect(): Double {
+        if (altitudeM > Terrain.MAX_HEIGHT_M + 2 * spec.spanM) return 1.0
+        return Aero.groundEffect(aeroSpec, altitudeM - Terrain.height(position.y, position.x))
     }
 
     /** Gear, flaps and speed brake move at their own pace towards where the pilot put them. */
@@ -505,7 +512,7 @@ class FlightSim(val spec: AircraftSpec) {
     /** 80% of the elevator that balances the pitching moment at [alpha]. */
     private fun trimElevator(spec: AircraftSpec, alpha: Double, mach: Double): Double {
         val moment = spec.cm0 + spec.flapCm * flapPosition + Aero.cmAlpha(spec, mach) * kotlin.math.sin(alpha)
-        return (-0.8 * moment / (spec.cmDe * Aero.controlEffectiveness(mach))).coerceIn(-spec.elevatorMax, spec.elevatorMax)
+        return (-0.8 * moment / (spec.cmDe * Aero.controlEffectiveness(spec, mach))).coerceIn(-spec.elevatorMax, spec.elevatorMax)
     }
 
     private fun engine(dt: Double, atm: Atmosphere.State, mach: Double): Double {
@@ -535,11 +542,20 @@ class FlightSim(val spec: AircraftSpec) {
         val f = Math.pow(atm.density / Atmosphere.SEA_LEVEL_DENSITY, 0.7) * ramFactor(spec, mach)
         val dry = (spec.thrustIdleN + (spec.thrustDryN - spec.thrustIdleN) * engineDry) * f
         val wet = (spec.thrustWetN - spec.thrustDryN) * engineWet * f
-        val flow = dry * spec.tsfcDry + wet * spec.tsfcWet
+        // The afterburner's own share of the fuel is what is left of the full figure for the
+        // whole engine: about half as much thrust
+        // again for about four times the flow.
+        val sfcDry = spec.tsfcDry * sfcFactor(mach, atm, 0.33)
+        val sfcWet = spec.tsfcWet * sfcFactor(mach, atm, 0.15)
+        val flow = dry * sfcDry + (spec.thrustWetN * sfcWet - spec.thrustDryN * sfcDry) * engineWet * f
         lastFlow = flow
         fuelKg = max(0.0, fuelKg - flow * dt)
         return dry + wet
     }
+
+    /** Fuel per newton rises with Mach number and falls in cold air (Mattingly's engine model). */
+    private fun sfcFactor(mach: Double, atm: Atmosphere.State, perMach: Double) =
+        (1 + perMach * mach) * sqrt(atm.temperature / Atmosphere.SEA_LEVEL_TEMPERATURE)
 
     private var lastFlow = 0.0
 
@@ -583,7 +599,7 @@ class FlightSim(val spec: AircraftSpec) {
                 val vs = pointVel dot side
                 val mu = when {
                     leg.skid -> 0.35
-                    input.brakes -> 0.55
+                    input.brakes && leg.braked -> 0.55
                     else -> 0.02
                 }
                 val f = fwd * (-mu * normal * tanh(vf / 0.5)) +
@@ -649,6 +665,7 @@ class FlightSim(val spec: AircraftSpec) {
             groundHeightM = groundHeight,
             calibratedKt = Atmosphere.calibratedAirspeed(mach, atm.pressure) * 1.943844,
             trueKt = tas * 1.943844,
+            equivalentKt = tas * sqrt(atm.density / Atmosphere.SEA_LEVEL_DENSITY) * 1.943844,
             groundKt = Vec3(velocity.x, velocity.y, 0.0).length() * 1.943844,
             mach = mach,
             verticalSpeedFpm = -velocity.z * 196.8504,

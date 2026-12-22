@@ -656,7 +656,7 @@ class HudView(
         if (!t.onGround && sinkMs > 5 && t.heightAboveGroundM / sinkMs < 8) warnings += "PULL UP" to flashing(warnColor)
         val spec = FlightSession.sim.spec
         if (t.loadFactor > spec.maxLoadFactor) warnings += "OVER-G" to warnColor
-        if (t.mach > spec.maxMach) warnings += "OVERSPEED" to flashing(warnColor)
+        if (t.mach > spec.maxMach || t.equivalentKt > spec.maxEquivalentKt) warnings += "OVERSPEED" to flashing(warnColor)
         if (spec.engineKind == EngineKind.ROCKET) {
             if (t.fuelKg <= 0.0 && t.timeS < 30.0 && !t.onGround) warnings += "GLIDING" to amberColor
         } else if (t.flameout) warnings += "FLAMEOUT" to warnColor

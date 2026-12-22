@@ -172,7 +172,8 @@ internal object ModelHighSpeed {
             val side = sign(spec.gear[i].position.y)
             parts += ModelKit.gearLeg(spec, i, 0.15, 0.35, listOf(0.0 to -0.33, 0.0 to 0.0, 0.0 to 0.33), PartKind.MAIN_GEAR, Vec3.X, side * Math.toRadians(90.0), 0.11, brace = 0.8)
         }
-        for (s in listOf(-1.0, 1.0)) parts += ModelKit.door(PartKind.NOSE_DOOR, Vec3(9.7, s * 0.30, 0.62), Vec3(8.3, s * 0.30, 0.63), Vec3(0.0, -s * 0.29, 0.01), s, skin)
+        val noseX = spec.gear[0].position.x
+        for (s in listOf(-1.0, 1.0)) parts += ModelKit.door(PartKind.NOSE_DOOR, Vec3(noseX + 2.2, s * 0.30, 0.63), Vec3(noseX - 0.2, s * 0.30, 0.63), Vec3(0.0, -s * 0.29, 0.01), s, skin)
         parts += ModelKit.cockpit(eye, 0.4, frame = false)
         parts += ModelKit.strobes(Vec3(-2.0, 0.0, 0.63), Vec3(-2.0, 0.0, -1.07))
         return ModelKit.shaded(parts, spec.nozzles.map { it to 0.8 })

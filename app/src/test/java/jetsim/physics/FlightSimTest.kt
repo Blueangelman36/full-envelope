@@ -36,7 +36,7 @@ class FlightSimTest {
         assertTrue("should not roll with brakes on, ground speed ${t.groundKt} kt", t.groundKt < 0.5)
         assertTrue("should sit level, pitch ${t.pitchDeg}", abs(t.pitchDeg) < 2.0)
         assertTrue("should sit level, roll ${t.rollDeg}", abs(t.rollDeg) < 0.5)
-        assertTrue("struts should hold the aircraft up, cg at ${t.heightAboveGroundM} m", t.heightAboveGroundM in 1.9..2.3)
+        assertTrue("struts should hold the aircraft up, cg at ${t.heightAboveGroundM} m", t.heightAboveGroundM in 1.75..2.0)
     }
 
     @Test
@@ -129,6 +129,7 @@ class FlightSimTest {
         }
         val t = s.telemetry()
         println("supercruise: ${t.summary()}")
+        assertTrue("but not reach afterburner speeds, got ${t.mach}", t.mach < 1.95)
         assertTrue("full dry thrust should hold above Mach 1.3 at 45,000 ft, got ${t.mach}", t.mach > 1.3)
     }
 
@@ -188,6 +189,22 @@ class FlightSimTest {
         assertTrue("should stop, ground speed ${t.groundKt} kt", t.groundKt < 5)
         assertTrue("should stop on the runway, at ${t.position.x} m", t.position.x in 0.0..FlightSim.RUNWAY_LENGTH_M)
         assertTrue("touchdown should be gentle, $touchdownSink fpm", touchdownSink > -600)
+    }
+
+    @Test
+    fun afterburnerEmptiesTheTanksFast() {
+        fun burn(throttle: Double): Pair<Double, Double> {
+            val s = sim(StartPoint.AIR_LOW)
+            s.fly(10.0) { PilotInput(throttle = throttle) }
+            val before = s.fuelKg
+            s.fly(5.0) { PilotInput(throttle = throttle) }
+            return Pair((before - s.fuelKg) / 5, s.telemetry().thrustN)
+        }
+        val (dryFlow, dryThrust) = burn(PilotInput.AFTERBURNER_START)
+        val (wetFlow, wetThrust) = burn(1.0)
+        println("fuel at 10,000 ft: %.1f kg/s for %.0f kN dry, %.1f kg/s for %.0f kN with afterburner".format(dryFlow, dryThrust / 1000, wetFlow, wetThrust / 1000))
+        assertTrue("afterburner should add about half to the thrust", wetThrust / dryThrust in 1.3..1.7)
+        assertTrue("and burn three to five times the fuel, got ${wetFlow / dryFlow}", wetFlow / dryFlow in 3.0..5.0)
     }
 
     @Test

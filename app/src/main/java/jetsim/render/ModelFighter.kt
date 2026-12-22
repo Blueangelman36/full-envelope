@@ -294,10 +294,10 @@ internal object ModelFighter {
                     wheel(axle, r, 0.10)
                     for (s in listOf(-1.0, 1.0)) box(Vec3(p.x + 0.10, s * 0.10, knee), Vec3(0.03, 0.06, 0.06), ModelKit.white)
                 }, pivot, Vec3.Y, 0.0, i, travel = Math.toRadians(95.0))
-                parts += ModelKit.gearBay(PartKind.NOSE_GEAR) { under(5.95, 4.55, -0.27, 0.27, ModelKit.bay) }
+                parts += ModelKit.gearBay(PartKind.NOSE_GEAR) { under(p.x + 1.65, p.x - 0.15, -0.27, 0.27, ModelKit.bay) }
                 for (side in listOf(-1.0, 1.0)) {
                     fun q(x: Double) = Vec3(x, side * 0.28, belly(x, 0.28) + 0.03)
-                    parts += ModelKit.door(PartKind.NOSE_DOOR, q(5.95), q(4.55), Vec3(0.0, -side * 0.27, 0.0), side, skin)
+                    parts += ModelKit.door(PartKind.NOSE_DOOR, q(p.x + 1.65), q(p.x - 0.15), Vec3(0.0, -side * 0.27, 0.0), side, skin)
                 }
             } else {
                 val side = if (p.y < 0) -1.0 else 1.0
@@ -314,10 +314,10 @@ internal object ModelFighter {
                     cylinder(knee, Vec3(p.x + 0.55, p.y - side * 0.10, 0.62), 0.035, strut, 8)
                     wheel(axle, r, 0.15)
                 }, pivot, Vec3.X, side, i, travel = side * Math.toRadians(90.0))
-                parts += ModelKit.gearBay(PartKind.MAIN_GEAR) { under(0.0, -2.4, side * 0.70, side * 1.95, ModelKit.bay) }
+                parts += ModelKit.gearBay(PartKind.MAIN_GEAR) { under(p.x + 1.2, p.x - 1.2, side * 0.70, side * 1.95, ModelKit.bay) }
                 fun q(x: Double) = Vec3(x, side * 1.92, belly(x, 1.92) + 0.03)
-                val across = Vec3(0.0, -side * 1.18, belly(-1.2, 0.74) - belly(-1.2, 1.92))
-                parts += ModelKit.door(PartKind.MAIN_DOOR, q(0.0), q(-2.4), across, side, skin, 78.0)
+                val across = Vec3(0.0, -side * 1.18, belly(p.x, 0.74) - belly(p.x, 1.92))
+                parts += ModelKit.door(PartKind.MAIN_DOOR, q(p.x + 1.2), q(p.x - 1.2), across, side, skin, 78.0)
             }
         }
     }

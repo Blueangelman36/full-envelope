@@ -168,17 +168,18 @@ internal object ModelBombers {
             doubleArrayOf(-13.9, 0.03, 0.03, 0.03, -3.12), doubleArrayOf(-15.2, 0.24, 0.26, 0.26, -3.13),
             doubleArrayOf(-18.5, 0.32, 0.34, 0.34, -3.15), doubleArrayOf(-21.2, 0.22, 0.24, 0.24, -3.18), doubleArrayOf(-22.2, 0.03, 0.03, 0.03, -3.18),
         )), skin, around = 12)
-        // Weapon bay doors and the gear bays.
+        // Weapon bay doors and the nose gear's bay, ahead of the leg: it folds forwards.
+        val noseX = spec.gear[0].position.x
         for (x in listOf(8.6, 4.0, -3.6)) patchBelow(body, fus, x, x - 0.05, 60.0)
         patchBelow(body, fus, 8.6, -3.6, 1.0)
-        parts += ModelKit.gearBay(PartKind.NOSE_GEAR) { patchBelow(this, fus, 14.6, 12.6, 22.0, ModelKit.bay) }
+        parts += ModelKit.gearBay(PartKind.NOSE_GEAR) { patchBelow(this, fus, noseX + 3.2, noseX - 0.4, 22.0, ModelKit.bay) }
         parts += Part(PartKind.BODY, body.build())
         parts += Part(PartKind.NOZZLE_GLOW, glow.build())
 
         parts += ModelKit.gearLeg(spec, 0, 0.55, 0.45, ModelKit.pair(0.32), PartKind.NOSE_GEAR, Vec3.Y, Math.toRadians(95.0), 0.12, brace = 1.1, light = true)
         for (i in 1..2) parts += ModelKit.gearLeg(spec, i, 0.6, 0.56, ModelKit.bogie(0.68, 0.36), PartKind.MAIN_GEAR, Vec3.Y, Math.toRadians(-95.0), 0.16, brace = 1.3)
         for (s in listOf(-1.0, 1.0)) {
-            parts += ModelKit.door(PartKind.NOSE_DOOR, Vec3(14.6, s * 0.45, 0.72), Vec3(12.6, s * 0.45, 0.74), Vec3(0.0, -s * 0.44, 0.0), s, skin)
+            parts += ModelKit.door(PartKind.NOSE_DOOR, Vec3(noseX + 3.2, s * 0.45, 0.69), Vec3(noseX - 0.4, s * 0.45, 0.74), Vec3(0.0, -s * 0.44, 0.0), s, skin)
         }
         parts += ModelKit.cockpit(eye, 0.85)
         parts += ModelKit.strobes(fin.at(1.0, 0.6), Vec3(2.0, 0.0, 0.72))
@@ -205,6 +206,7 @@ internal object ModelBombers {
         // Every edge runs parallel to one of the two leading edges, so the trailing edge is a
         // sawtooth: y, trailing edge, thickness above and below.
         fun le(y: Double) = 10.6 - 0.689 * y
+        val mainX = spec.gear[1].position.x
         fun plan(side: Double) = Planform(listOf(
             listOf(0.0, -9.70, 0.50, 1.50), listOf(4.05, -6.90, 0.40, 1.34), listOf(7.10, -8.95, 0.32, 0.95),
             listOf(10.6, -6.30, 0.27, 0.50), listOf(13.4, -4.20, 0.24, 0.28), listOf(22.1, -10.10, 0.13, 0.13), listOf(26.1, -7.45, 0.01, 0.01),
@@ -261,7 +263,12 @@ internal object ModelBombers {
             body.mark(w, u(3.05) to v(u(3.05), -3.3), u(5.05) to v(u(5.05), -3.3), u(5.05) to v(u(5.05), -5.1), u(3.05) to v(u(3.05), -5.1), trough)
             body.mark(w, u(3.05) to v(u(3.05), -5.1), u(5.05) to v(u(5.05), -5.1), u(4.55) to 0.985, u(3.55) to 0.985, back)
             body.navLight(w.at(0.995, 0.3), side)
-            parts += ModelKit.gearBay(PartKind.MAIN_GEAR) { mark(w, u(5.05) to 0.42, u(7.0) to 0.42, u(7.0) to 0.62, u(5.05) to 0.62, ModelKit.bay, upper = false) }
+            fun bay(kind: PartKind, x0: Double, x1: Double, y0: Double, y1: Double) {
+                parts += ModelKit.gearBay(kind) { mark(w, u(y0) to v(u(y0), x0), u(y1) to v(u(y1), x0), u(y1) to v(u(y1), x1), u(y0) to v(u(y0), x1), ModelKit.bay, upper = false) }
+            }
+            // The nose leg folds back (there is no room ahead of it), the main legs inwards.
+            bay(PartKind.NOSE_GEAR, spec.gear[0].position.x + 0.3, spec.gear[0].position.x - 2.7, 0.0, 0.55)
+            bay(PartKind.MAIN_GEAR, mainX + 1.9, mainX - 1.9, 5.05, 7.0)
         }
 
         // The crew's hump on the centre of the wing.
@@ -282,15 +289,15 @@ internal object ModelBombers {
         body.patch(cab, 2.6, 1.5, 84.0, 96.0, hatch)
         parts += Part(PartKind.BODY, body.build())
 
-        parts += ModelKit.gearLeg(spec, 0, 0.9, 0.48, ModelKit.pair(0.28), PartKind.NOSE_GEAR, Vec3.Y, Math.toRadians(95.0), 0.14, brace = -1.0, light = true)
+        parts += ModelKit.gearLeg(spec, 0, 0.9, 0.48, ModelKit.pair(0.28), PartKind.NOSE_GEAR, Vec3.Y, Math.toRadians(-95.0), 0.14, brace = -1.0, light = true)
         for (i in 1..2) {
             val side = sign(spec.gear[i].position.y)
             parts += ModelKit.gearLeg(spec, i, 0.6, 0.55, ModelKit.bogie(0.70, 0.38), PartKind.MAIN_GEAR, Vec3.X, side * Math.toRadians(90.0), 0.17, brace = 1.1)
             val w = plan(side)
             fun belly(x: Double, y: Double): Double { val uu = w.uAt(y); val a = w.at(uu, 0.0).x; return w.bottom(uu, 0.8 * (a - x) / (a - w.at(uu, 0.8).x)).z }
             // The main doors are single big plates, hung from their outboard edges.
-            val hinge = belly(-1.0, 7.0)
-            parts += ModelKit.door(PartKind.MAIN_DOOR, Vec3(0.9, side * 7.0, hinge + 0.03), Vec3(-2.9, side * 7.0, hinge + 0.03), Vec3(0.0, -side * 1.75, belly(-1.0, 5.25) - hinge), side, skin, 75.0)
+            val hinge = belly(mainX, 7.0)
+            parts += ModelKit.door(PartKind.MAIN_DOOR, Vec3(mainX + 1.9, side * 7.0, hinge + 0.03), Vec3(mainX - 1.9, side * 7.0, hinge + 0.03), Vec3(0.0, -side * 1.75, belly(mainX, 5.25) - hinge), side, skin, 75.0)
         }
         parts += ModelKit.cockpit(eye, 0.9)
         parts += ModelKit.strobes(Vec3(1.0, 0.0, -1.68), Vec3(1.0, 0.0, 1.52))
@@ -429,7 +436,7 @@ internal object ModelBombers {
         for (i in 0..3) {
             parts += ModelKit.gearLeg(spec, i, 1.5, 0.56, listOf(0.0 to -0.36, 0.0 to 0.36), if (i < 2) PartKind.NOSE_GEAR else PartKind.MAIN_GEAR, Vec3.Y, Math.toRadians(92.0), 0.16, brace = if (i < 2) 1.0 else -1.0, light = i < 2)
         }
-        for ((x, pair) in listOf(8.5 to 0, -5.5 to 1)) for (s in listOf(-1.0, 1.0)) {
+        for ((x, pair) in listOf(spec.gear[0].position.x to 0, spec.gear[2].position.x to 1)) for (s in listOf(-1.0, 1.0)) {
             parts += ModelKit.door(if (pair == 0) PartKind.NOSE_DOOR else PartKind.MAIN_DOOR, fus.under(x + 1.2, s * 58.0), fus.under(x - 1.2, s * 58.0), fus.under(x, s * 24.0) - fus.under(x, s * 58.0), s, skin, 75.0)
         }
         for (i in 4..5) parts += ModelKit.gearLeg(spec, i, -0.85, 0.40, listOf(0.0 to 0.0), PartKind.MAIN_GEAR, Vec3.X, sign(spec.gear[i].position.y) * Math.toRadians(-90.0), 0.09)

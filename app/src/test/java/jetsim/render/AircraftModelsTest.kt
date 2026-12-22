@@ -66,6 +66,32 @@ class AircraftModelsTest {
         }
     }
 
+    /**
+     * The flight model hits the ground with a handful of points. From any attitude an aircraft
+     * could scrape in, the lowest of them must be about as low as the lowest bit of the model:
+     * none hanging below it, no wingtip or tail that sinks into the runway untouched.
+     */
+    @Test
+    fun theCrashPointsFollowTheModel() {
+        val fixed = setOf(PartKind.BODY, PartKind.NOSE, PartKind.CANOPY, PartKind.STAB, PartKind.RUDDER, PartKind.AILERON, PartKind.FLAPERON, PartKind.ELEVON, PartKind.ELEVATOR)
+        for (spec in Aircraft.all) {
+            val skin = AircraftModels.build(spec).parts.filter { it.kind in fixed }.map { it.mesh }
+            var most = 0.0
+            var least = 0.0
+            for (pitch in -24..24 step 6) for (roll in -60..60 step 10) {
+                val p = Math.toRadians(pitch.toDouble()); val r = Math.toRadians(roll.toDouble())
+                val down = Vec3(-kotlin.math.sin(p), kotlin.math.sin(r) * kotlin.math.cos(p), kotlin.math.cos(r) * kotlin.math.cos(p))
+                val drawn = skin.maxOf { m -> (m.indices step 10).maxOf { m[it] * down.x + m[it + 1] * down.y + m[it + 2] * down.z } }
+                val felt = spec.structurePoints.maxOf { it dot down }
+                most = maxOf(most, drawn - felt)
+                least = minOf(least, drawn - felt)
+            }
+            println("[${spec.name}] ${spec.structurePoints.size} crash points: model at most %.2f m below them, they at most %.2f m below it".format(most, -least))
+            assertTrue("${spec.name}: part of the model sinks $most m into the ground", most < 0.45)
+            assertTrue("${spec.name}: a crash point hangs ${-least} m below the model", least > -0.1)
+        }
+    }
+
     @Test
     fun theCockpitViewHasAnInteriorAndAHiddenNose() {
         for (spec in Aircraft.all) {

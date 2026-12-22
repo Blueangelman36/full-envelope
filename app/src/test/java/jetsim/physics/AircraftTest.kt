@@ -81,6 +81,19 @@ class AircraftTest(named: Named) {
         assertTrue("should sit level, roll ${t.rollDeg}", abs(t.rollDeg) < 0.5)
     }
 
+    /** The centre of gravity against the wheels: a tricycle jet carries about a tenth of its weight on the nose wheel. */
+    @Test
+    fun wheelsShareTheWeightAsTheyShould() {
+        val front = spec.gear.first().position.x
+        val rear = spec.gear.first { !it.steerable }.position.x
+        val share = -rear / (front - rear)
+        val tail = spec.structurePoints.filter { it.x < rear - 1 }.minOf { Math.toDegrees(kotlin.math.atan2(spec.gear.maxOf { g -> g.position.z } - it.z, rear - it.x)) }
+        println("[${spec.name}] wheelbase %.1f m, track %.2f m, %.0f%% on the front, tail strikes at %.1f degrees".format(front - rear, 2 * spec.gear.last { it.position.x == rear }.position.y, share * 100, tail))
+        val expected = when (spec.id) { "hb" -> 0.45..0.62; "rp" -> 0.30..0.45; else -> 0.08..0.16 }
+        assertTrue("share on the front $share", share in expected)
+        if (spec.canTakeOff) assertTrue("the tail would strike at $tail degrees", tail > spec.climbPitchDeg)
+    }
+
     @Test
     fun takesOff() {
         assumeTrue(spec.canTakeOff)
@@ -200,7 +213,7 @@ class AircraftTest(named: Named) {
         // The same aim point the start uses; a powered jet aims 300 m past the threshold.
         val aim = if (glide > 6.0) -1800.0 else 300.0
         val wheelHeight = spec.gear.maxOf { it.position.z }
-        val flareHeight = if (glider) 150.0 else 12.0
+        val flareHeight = if (glider) 200.0 else 12.0
         val trace = StringBuilder()
         var nextTrace = 0.0
         val c = FlightSim.startConditions(spec, StartPoint.APPROACH)

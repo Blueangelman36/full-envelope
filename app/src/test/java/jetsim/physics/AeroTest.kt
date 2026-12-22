@@ -41,12 +41,38 @@ class AeroTest {
     }
 
     @Test
-    fun liftSlopeFactorIsFiniteEverywhere() {
-        var m = 0.0
-        while (m < 4.0) {
-            val f = Aero.liftSlopeFactor(m)
-            assertTrue("factor $f at Mach $m", f.isFinite() && f > 0.2 && f < 2.0)
-            m += 0.005
+    fun waveDragFallsSlowlyPastItsPeak() {
+        val left = Aero.waveDrag(spec, 2.0) / Aero.waveDrag(spec, 1.2)
+        println("wave drag at Mach 2 is %.2f of Mach 1.2's".format(left))
+        assertTrue("got $left", left in 0.6..0.85)
+    }
+
+    @Test
+    fun theGroundTakesInducedDragAwayFromLowWings() {
+        for (s in Aircraft.all) {
+            val wheels = s.gear.maxOf { it.position.z }
+            println("[${s.name}] induced drag left at touchdown height: %.2f, one span up: %.3f".format(Aero.groundEffect(s, wheels), Aero.groundEffect(s, s.spanM)))
+            assertTrue(Aero.groundEffect(s, wheels) in 0.2..0.98)
+            assertTrue(Aero.groundEffect(s, s.spanM) > 0.99)
+        }
+    }
+
+    @Test
+    fun liftSlopeRisesToMachOneThenFallsWithoutJumps() {
+        for (s in Aircraft.all.flatMap { listOf(it, it.swept(1.0)) }) {
+            var m = 0.0
+            var last = Aero.liftSlopeFactor(s, 0.0)
+            var most = last
+            while (m < 7.0) {
+                m += 0.005
+                val f = Aero.liftSlopeFactor(s, m)
+                assertTrue("${s.name}: factor $f at Mach $m", f.isFinite() && f > 0.08 && f < 1.8)
+                assertTrue("${s.name}: jumps at Mach $m, $last -> $f", abs(f - last) < 0.06)
+                last = f
+                most = maxOf(most, f)
+            }
+            println("[${s.name}] span ${s.spanM} m: lift slope peaks at %.2f of low speed, %.2f at Mach 2, %.2f at Mach 6".format(most, Aero.liftSlopeFactor(s, 2.0), Aero.liftSlopeFactor(s, 6.0)))
+            assertTrue(Aero.liftSlopeFactor(s, 0.0) > 0.999 && Aero.liftSlopeFactor(s, 2.0) < 1.0)
         }
     }
 

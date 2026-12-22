@@ -14,6 +14,7 @@ object Atmosphere {
     const val G0 = 9.80665           // m/s^2
     const val GAMMA = 1.4
     const val EARTH_RADIUS = 6356766.0
+    const val SEA_LEVEL_TEMPERATURE = 288.15
     const val SEA_LEVEL_PRESSURE = 101325.0
     const val SEA_LEVEL_DENSITY = 1.225
     val SEA_LEVEL_SOUND = sqrt(GAMMA * R * 288.15)

@@ -1,6 +1,7 @@
 package jetsim.render
 
 import jetsim.physics.AircraftSpec
+import jetsim.physics.Vec3
 
 /**
  * How an aircraft's paint is drawn close up (see the skin part of Shaders.LIT_FS): the size
@@ -22,8 +23,22 @@ class AircraftModel(
 )
 
 object AircraftModels {
-    /** The model for [spec]. */
-    fun build(spec: AircraftSpec): AircraftModel = when (spec.id) {
+    /** The model for [spec], about its centre of gravity. */
+    fun build(spec: AircraftSpec): AircraftModel {
+        val m = onDrawing(spec.onDrawing())
+        return AircraftModel(m.parts.map { it.movedBy(-spec.cgOnDrawing) }, m.skin, m.flameWidth, m.flameLength)
+    }
+
+    private fun Part.movedBy(d: Vec3): Part {
+        for (i in mesh.indices step 10) {
+            mesh[i] += d.x.toFloat()
+            mesh[i + 1] += d.y.toFloat()
+            mesh[i + 2] += d.z.toFloat()
+        }
+        return Part(kind, mesh, pivot + d, axis, side, leg, travel, swingPivot?.plus(d))
+    }
+
+    private fun onDrawing(spec: AircraftSpec): AircraftModel = when (spec.id) {
         "swb" -> AircraftModel(ModelBombers.swingWing(spec), SkinStyle(2.2f, 0.27f, 0.22f, 1.0f), flameWidth = 1.3, flameLength = 1.3)
         "fwb" -> AircraftModel(ModelBombers.flyingWing(spec), SkinStyle(3.4f, 0.69f, 0.26f, 0.8f))
         "m3r" -> AircraftModel(ModelHighSpeed.mach3(spec), SkinStyle(1.9f, 0.0f, 0.20f, 1.3f), flameWidth = 1.7, flameLength = 1.8)

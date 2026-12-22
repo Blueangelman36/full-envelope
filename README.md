@@ -94,15 +94,15 @@ aircraft. The app remembers the one you flew last. **MENU** lists each one's sta
 
 | Aircraft | What it is | How it flies |
 |---|---|---|
-| Stealth fighter | Twin-engine air-superiority fighter | Mach 2 with afterburner, supercruises past Mach 1.3 without; 9 g. |
+| Stealth fighter | Twin-engine air-superiority fighter | Mach 2 with afterburner, supercruises at about Mach 1.6 without; 9 g. The afterburner burns four times the fuel: 8 t lasts 5 to 7 minutes low down. |
 | Swing-wing bomber | Four-engine supersonic bomber whose wings swing from 15° to 67.5° | The wings move by themselves: forward with flaps or gear down, back between about Mach 0.55 and 0.9 (**WING** under the speed). Mach 1.2 at 30,000 ft. Long take-off run. |
 | Flying-wing bomber | Tailless stealth bomber, four buried engines, no afterburner | No flaps. It yaws with split surfaces at the wingtips, which open together as its speed brake. Mach 0.9 at 40,000 ft. Slow to pitch. |
 | Mach 3 reconnaissance jet | Twin-engine jet whose engines become ramjets at speed | Its engines give more and more thrust as it goes faster, up to Mach 3.2: keep the afterburner on and climb to 75,000 ft. No flaps, no speed brake; it lands fast (about 170 knots). Try **High and fast**. |
 | Heavy bomber | Eight-engine long-range subsonic bomber | Bicycle main gear and outrigger wheels under the wings: it takes off and lands nearly level (lift off by about 5°). Mach 0.88. Rolls slowly. |
-| Rocket plane | Rocket research plane dropped from a carrier at 45,000 ft | About 75 seconds of rocket: the throttle's bottom 5% is off, above that it burns (**BURN** shows the seconds left). Climb at 10° for Mach 6, or pull up steeply for 350,000 ft. Above the air, small thrusters steer it (**RCS** shows). Then it glides back steeply and fast, and lands on skids. |
+| Rocket plane | Rocket research plane dropped from a carrier at 45,000 ft | About 85 seconds of rocket: the throttle's bottom 5% is off, above that it burns (**BURN** shows the seconds left). Climb at 10° for Mach 6, or pull up steeply for 325,000 ft. Above the air, small thrusters steer it (**RCS** shows). Then it glides back steeply and fast, and lands on skids. |
 
 On a jet without afterburner the top of the throttle reads **MAX**. **OVERSPEED** flashes
-past the aircraft's top speed; buttons for things an aircraft doesn't have (flaps on the
+past the aircraft's top Mach number, or past the airspeed its airframe is built for low down; buttons for things an aircraft doesn't have (flaps on the
 flying wing, a speed brake on the Mach 3 jet) are not shown.
 
 ### Settings (MENU → Settings)
@@ -127,12 +127,15 @@ Tap a setting to change it; each is kept between launches.
 - **Physics** (`app/src/main/java/jetsim/physics`): plain Kotlin, no Android code, so it is
   tested on a PC. A six-degrees-of-freedom rigid body stepped 240 times a second.
   - Air: the 1976 U.S. Standard Atmosphere, sea level to 84 km.
-  - Lift and drag: coefficients corrected for Mach number (lift slope falls supersonic;
-    wave drag rises from Mach 0.85, peaks just past Mach 1), with stall and post-stall.
+  - Lift and drag: coefficients corrected for Mach number and the wing's shape (lift slope
+    falls supersonic; wave drag rises from Mach 0.85, peaks just past Mach 1, then falls
+    slowly), with stall and post-stall. Close to the ground induced drag drops, so aircraft
+    float in the flare.
   - Engines: thrust falls with air density, rises then falls with intake ram effect,
-    afterburner, spool-up time, fuel burn.
-  - Landing gear: three sprung, damped struts with tyre friction, brakes and nose-wheel
-    steering. Fuselage, tail and wingtips can scrape or crash.
+    afterburner, spool-up time. Fuel per newton rises with speed and falls in cold air.
+  - Landing gear: sprung, damped struts where the real aircraft has them, with tyre
+    friction, nose-wheel steering, and brakes on the main wheels. The aircraft balances on
+    its centre of gravity, so a jet carries about a tenth of its weight on the nose wheel. Fuselage, tail and wingtips can scrape or crash.
   - Fly-by-wire: the stick commands pitch and roll rates, limited to 9 g.
 - **World** (`physics/Terrain.kt`): one height function for the whole world: flat around
   the airfield, rolling hills, lakes, and mountains up to about 3,300 m from 30 km out
@@ -207,10 +210,12 @@ speed at its own cruise height (fighter Mach 1.7–2.6; swing-wing 1.05–1.6; f
 0.84–1.0; Mach 3 jet 2.95–3.6 at 75,000 ft; heavy bomber 0.80–0.96), and landing from the
 approach and stopping on the runway. Then one each: the swing wings sweep back past
 Mach 0.9 and come forward for landing; the rocket plane burns for 60–100 s, passes Mach 4.5
-(reaches about 6.7), climbs above 250,000 ft (about 350,000), turns in space on its
+(reaches about 5.8), climbs above 250,000 ft (about 328,000), turns in space on its
 thrusters, and survives re-entry. Last CI run: all pass. The 3D models are checked too:
 the wheels of every model reach exactly where its flight model puts them, and nothing else
-hangs lower, and every triangle faces the way its normals point (until 2026-12-22 the right
+hangs lower; the points that scrape or crash follow the model's outline to 0.45 m; the front
+wheels carry the right share of the weight, and the tail clears the runway at the take-off
+angle; and every triangle faces the way its normals point (until 2026-12-22 the right
 half of every aircraft was lit from the wrong side). Contrails and wingtip vapour are
 checked to stay joined to the aircraft and to fade in. `SceneryTest` checks the light at
 each time of day, that cloud shadows lie under their clouds, that ground patterns repeat with
@@ -239,11 +244,20 @@ everything moved, and from the cockpit; CI keeps the pictures with each run as
 - The second set of changes of 2026-12-22 (reshaped aircraft, cockpit displays, farmland,
   cloud shadows, time of day) has not been on a phone. It was checked the same way as the
   first set, below: every scene drawn on a PC, and each model laid over a three-view drawing
-  of the real aircraft, where outlines agree to about a line's width nearly everywhere. The
-  wheels do not match the drawings: they stay where the flight model lands on them. On that
+  of the real aircraft, where outlines agree to about a line's width nearly everywhere. On that
   laptop a frame near the ground takes 15 to 22 ms, against 18 to 25 ms before (ground noise
   is now read from a texture). Unchecked: a phone's frame rate and loading time, and whether
   dusk is too dark on a phone screen outdoors.
+- The flight-model changes of 2026-12-22 (wheels and centre of gravity moved to match the
+  drawings; engines, drag, fuel use and ground effect corrected) have been flown only by the
+  tests' scripted pilot, never by hand. Every aircraft will feel different: the fighter
+  leaves the runway in about 390 m instead of 535 and climbs at 43,000 ft/min instead of
+  31,000; the Mach 3 jet lifts off at 204 knots instead of 254; afterburners empty the tanks
+  faster. The figures were compared with published ones as remembered, not looked up again.
+  Still not like the real ones: the bombers carry part of their real fuel so that they can
+  use a 3,000 m runway; the swing-wing bomber reaches Mach 1.29 at 30,000 ft but only 1.04 at
+  40,000 ft with full fuel; the fighter gets to Mach 1.47 at 1,500 ft (real ones are kept near
+  Mach 1.2), with **OVERSPEED** flashing.
 - The first graphics and HUD changes of 2026-12-22 (lighting, flames, trails, sky, ground patterns,
   HUD layout) have not been on a phone. They were checked by running the game's own renderer
   and HUD on a PC and drawing the result in a browser (WebGL 2), 17 scenes at 2340×1080 and

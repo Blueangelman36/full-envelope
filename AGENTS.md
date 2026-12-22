@@ -107,6 +107,19 @@ only pass/fail.
   pressure and the rocket plane couldn't pull 2 g at Mach 2. It also stops pulling at 85% of
   the stall angle. `AircraftTest` flies every aircraft through the same checks: change one
   aircraft's numbers and run the whole set.
+- **Aircraft positions are written in the drawing's coordinates and end with
+  `.balancedAt(cg)`**, which shifts them so that everything outside `AircraftSpec` is measured
+  from the centre of gravity. The model builders get `spec.onDrawing()` and work in drawing
+  coordinates; `AircraftModels.build` shifts the finished parts. To move the balance point,
+  change `cg` only. Until 2026-12-22 the drawing's origin was used as the centre of gravity,
+  up to 4.7 m from where it belonged, and the wheels had been placed to suit it.
+- **Gear springs are stiff enough for the weight on that leg**: compression at rest is 0.12 to
+  0.26 m (load / spring rate), damping half of critical. `AircraftTest` checks each aircraft's
+  weight share on the front wheels. `braked` is off for nose wheels. Bays and doors are placed
+  from `leg.position`, so they follow the wheels.
+- **`structurePoints` are read off the 3D model**: `AircraftModelsTest` fails if a part sticks
+  out more than 0.45 m beyond them, so update them with the shape.
+- **`tsfcWet` is for the whole thrust at full afterburner**, not for the part it adds.
 - **Each 3D model must match its flight model**: wheels exactly at `spec.gear` contact
   points, eye at `spec.cockpit`, flames at `spec.nozzles`. `AircraftModelsTest` checks the
   wheels. The fuselage around the cockpit is a separate `NOSE` part, hidden in the cockpit
