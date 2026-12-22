@@ -9,6 +9,7 @@ import jetsim.app.FlightSession
 import jetsim.app.Graphics
 import jetsim.physics.Aircraft
 import jetsim.physics.AircraftSpec
+import jetsim.physics.LaunchMate
 import jetsim.physics.EngineKind
 import jetsim.physics.FlightSim
 import jetsim.physics.Quat
@@ -63,6 +64,10 @@ class SceneRenderer : GLSurfaceView.Renderer {
         /** Default chase camera: 30.8 m from the jet, 13 degrees above its tail. */
         private const val CHASE_DISTANCE = 30.8
         private const val CHASE_ELEVATION_DEG = 13.1
+        /** How much lower it looks from while the rocket plane hangs under the bomber's wing. */
+        private const val PAIR_LOWER_DEG = 25.0
+        /** The other aircraft of a wing drop is under a pixel across by here (metres). */
+        private const val COMPANION_REACH = 60000.0
     }
 
     private var skyProgram = 0
@@ -84,12 +89,17 @@ class SceneRenderer : GLSurfaceView.Renderer {
     private lateinit var trailMesh: Gl.DynamicMesh
     /** Each aircraft's model and its GL meshes, made the first time it is drawn. */
     private val models = HashMap<String, Pair<AircraftModel, List<Pair<Part, Gl.Mesh>>>>()
-    private lateinit var model3d: AircraftModel
-    private lateinit var parts: List<Pair<Part, Gl.Mesh>>
-    private var sweepRad = 0.0
+    /** An aircraft to draw this frame: its shape, where its parts are, and where it is from the camera. */
+    private class Craft(val spec: AircraftSpec, val shape: AircraftModel, val parts: List<Pair<Part, Gl.Mesh>>, val t: Telemetry, val rel: Vec3) {
+        val sweepRad = spec.sweep?.let { Math.toRadians((it.aftDeg - it.forwardDeg) * t.wingSweep) } ?: 0.0
+    }
+    /** How far the outside camera has moved back to take in both aircraft of a wing drop: 0 not at all .. 1. */
+    private var pairView = 0.0
     private var stencil = false
 
-    private val trails = Trails()
+    private var trails = Trails()
+    /** The bomber's, once you have left it in the rocket plane. */
+    private var companionTrails = Trails()
     private val trailData = FloatArray(TRAIL_FLOATS)
 
     private val proj = FloatArray(16)
@@ -149,7 +159,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
         trailMesh = Gl.DynamicMesh(TRAIL_FLOATS, intArrayOf(3, 2))
         models.clear()   // a new GL context: the old meshes are gone
         locations.clear()
-        useModel(FlightSession.sim.spec)
+        modelOf(FlightSession.sim.spec)
 
         val bits = IntArray(1)
         GLES30.glGetIntegerv(GLES30.GL_STENCIL_BITS, bits, 0)
@@ -190,36 +200,48 @@ class SceneRenderer : GLSurfaceView.Renderer {
                     }
                 }
                 Command.ToggleGear -> FlightSession.sim.toggleGear()
+                Command.Drop -> {
+                    FlightSession.sim.drop()
+                    FlightSession.sim.dropRocket()?.let {
+                        FlightSession.sim = it
+                        // The trails behind the bomber stay with the bomber.
+                        trails = companionTrails.also { companionTrails = trails }
+                        trails.clear()
+                    }
+                }
             }
         }
         val sim = FlightSession.sim
-        if (sim.spec.id != currentModelId) useModel(sim.spec)
         sim.setInput(FlightSession.input)
         if (!FlightSession.paused) sim.advance(dt)
         val t = sim.telemetry()
         FlightSession.telemetry = t
         trails.update(t, sim.spec)
+        val other = t.companion?.let { cruising(t, it) }
+        if (other != null) companionTrails.update(other, t.companion.spec)
 
-        draw(t, dt)
+        draw(t, other, dt)
     }
 
-    private var currentModelId = ""
-
-    private fun useModel(spec: AircraftSpec) {
+    private fun modelOf(spec: AircraftSpec) = models.getOrPut(spec.id) {
         val lit = intArrayOf(3, 3, 4)
-        val (m, meshes) = models.getOrPut(spec.id) {
-            val m = AircraftModels.build(spec)
-            m to m.parts.filter { it.mesh.isNotEmpty() }.map { it to Gl.Mesh(it.mesh, lit) }
-        }
-        model3d = m
-        parts = meshes
-        currentModelId = spec.id
+        val m = AircraftModels.build(spec)
+        m to m.parts.filter { it.mesh.isNotEmpty() }.map { it to Gl.Mesh(it.mesh, lit) }
     }
+
+    /** The other aircraft of a wing drop as a snapshot to draw: gear and flaps up, controls centred, engines at cruise. */
+    private fun cruising(t: Telemetry, c: LaunchMate) = t.copy(
+        position = c.position, attitude = c.attitude, velocity = c.velocity, altitudeFt = -c.position.z * 3.28084,
+        gearDown = false, gearPosition = 0.0, flapPosition = 0.0, speedBrakePosition = 0.0, strutCompressionM = emptyList(), wingSweep = 0.0,
+        elevatorRad = 0.0, aileronRad = 0.0, rudderRad = 0.0, alphaDeg = 0.0, loadFactor = 1.0, afterburner = 0.0, thrustN = 1.0,
+    )
 
     private fun restarted() {
         chaseAttitude = FlightSession.sim.attitude
         flybyEye = null
         trails.clear()
+        companionTrails.clear()
+        pairView = if (FlightSession.sim.canDrop) 1.0 else 0.0
         FlightSession.resetCount++
     }
 
@@ -229,19 +251,26 @@ class SceneRenderer : GLSurfaceView.Renderer {
         val spec = FlightSession.sim.spec
         val v = FlightSession.view
         val adj = FlightSession.adjust(v)
+        val pairWanted = if (t.companion?.attached == true) 1.0 else 0.0
+        pairView += (pairWanted - pairView) * (1 - exp(-dt / 1.2))
         chaseAttitude = chaseAttitude.nlerp(t.attitude, 1 - exp(-dt / 0.25))
         return when (v) {
             CameraView.CHASE, CameraView.LOCKED -> {
                 // Orbit round the aircraft in its own frame (smoothed for chase, rigid for locked).
                 val frame = if (v == CameraView.CHASE) chaseAttitude else t.attitude
+                // With the rocket plane under a bomber's wing, look at the two of them from
+                // below, where it can be seen; after the drop, move in on the rocket plane.
+                val pair = t.companion?.takeIf { pairView > 0.001 }
+                val size = if (pair == null) spec.lengthM else spec.lengthM + (max(pair.spec.lengthM, spec.lengthM) - spec.lengthM) * pairView
+                val middle = if (pair == null) t.position else t.position + (pair.position - t.position) * (0.5 * pairView)
                 // Further back for a bigger aircraft, so it fills the screen about the same.
-                val dist = CHASE_DISTANCE * adj.zoom * (spec.lengthM / 19.0).coerceIn(0.8, 2.6)
+                val dist = CHASE_DISTANCE * adj.zoom * (size / 19.0).coerceIn(0.8, 2.6)
                 val yaw = Math.toRadians(adj.yawDeg)
-                val el = Math.toRadians((CHASE_ELEVATION_DEG + adj.pitchDeg).coerceIn(-75.0, 80.0))
+                val el = Math.toRadians((CHASE_ELEVATION_DEG - PAIR_LOWER_DEG * pairView + adj.pitchDeg).coerceIn(-75.0, 80.0))
                 val offset = Vec3(-cos(el) * cos(yaw), cos(el) * sin(yaw), -sin(el)) * dist
-                val eye = t.position + frame.rotate(offset)
+                val eye = middle + frame.rotate(offset)
                 // Aim a little above the jet, so it sits below the HUD's centre.
-                val target = t.position + frame.rotate(Vec3(0.0, 0.0, -0.11 * dist))
+                val target = middle + frame.rotate(Vec3(0.0, 0.0, -0.11 * dist))
                 Camera(eye, (target - eye).normalized(), frame.rotate(Vec3(0.0, 0.0, -1.0)), FOV_Y_DEG, (0.03 * dist).toFloat().coerceIn(0.3f, 2f))
             }
             CameraView.COCKPIT -> {
@@ -327,12 +356,11 @@ class SceneRenderer : GLSurfaceView.Renderer {
         return 1.0 - 0.8 * shade * (1.0 - smoothstep(1500.0, 2100.0, height))
     }
 
-    private fun draw(t: Telemetry, dt: Double) {
+    private fun draw(t: Telemetry, other: Telemetry?, dt: Double) {
         light = FlightSession.settings.timeOfDay.light
         val cameraView = FlightSession.view
         val cam = camera(t, dt)
         val spec = FlightSession.sim.spec
-        sweepRad = spec.sweep?.let { Math.toRadians((it.aftDeg - it.forwardDeg) * t.wingSweep) } ?: 0.0
 
         // Never look from underground.
         val groundUnderEye = Terrain.height(cam.eye.y, cam.eye.x)
@@ -384,6 +412,11 @@ class SceneRenderer : GLSurfaceView.Renderer {
 
         // 4. The aircraft's shadow on the ground below it.
         val rel = t.position - eye
+        fun craft(s: AircraftSpec, at: Telemetry) = modelOf(s).let { (m, p) -> Craft(s, m, p, at, at.position - eye) }
+        val own = craft(spec, t)
+        val companion = t.companion
+        val mate = if (other == null || companion == null || (other.position - eye).length() > COMPANION_REACH) null else craft(companion.spec, other)
+        val airLaunch = companion != null
         val agl = t.heightAboveGroundM
         val sunOnJet = sunThroughClouds(t.position)
         // With the sun on the horizon there is no shadow worth drawing: it would reach for miles.
@@ -401,7 +434,8 @@ class SceneRenderer : GLSurfaceView.Renderer {
             GLES30.glUniform3fv(loc(shadowProgram, "uSunDir"), 1, light.sun, 0)
             GLES30.glUniform1f(loc(shadowProgram, "uPlaneY"), (t.groundHeightM - altitude).toFloat())
             GLES30.glUniform1f(loc(shadowProgram, "uAlpha"), (0.5 * (1 - agl / 300) * (sunOnJet * 1.25 - 0.25).coerceIn(0.0, 1.0)).toFloat())
-            drawParts(shadowProgram, t, rel) { it != PartKind.STROBES && it != PartKind.NOZZLE_GLOW && it != PartKind.COCKPIT }
+            // Once dropped, the bomber is miles up while the rocket plane lands: no shadow of it.
+            for (c in listOfNotNull(own, mate?.takeIf { companion?.attached == true })) drawParts(shadowProgram, c) { it != PartKind.STROBES && it != PartKind.NOZZLE_GLOW && it != PartKind.COCKPIT && (it != PartKind.PYLON || airLaunch) }
             GLES30.glDisable(GLES30.GL_STENCIL_TEST)
             GLES30.glDisable(GLES30.GL_BLEND)
         }
@@ -428,19 +462,23 @@ class SceneRenderer : GLSurfaceView.Renderer {
         val inCockpit = cameraView == CameraView.COCKPIT
         val strobeOn = (t.timeS % 1.3).let { it < 0.06 || (it > 0.16 && it < 0.22) } && !t.crashed
         GLES30.glUniform1i(loc(litProgram, "uDetail"), 1)
-        val skin = model3d.skin
-        GLES30.glUniform4f(loc(litProgram, "uSkin"), skin.panelM, skin.sweep, skin.gloss, skin.wear)
-        GLES30.glUniform1f(loc(litProgram, "uTwoGreys"), if (skin.twoGreys) 1f else 0f)
         // The aircraft dims as it flies under a cloud.
         val s = sunOnJet.toFloat()
         GLES30.glUniform3f(loc(litProgram, "uSunCol"), light.sunColour[0] * s, light.sunColour[1] * s, light.sunColour[2] * s)
-        drawParts(litProgram, t, rel) { k ->
-            when (k) {
-                PartKind.CANOPY, PartKind.NOZZLE_GLOW -> false
-                PartKind.PILOT, PartKind.NOSE -> !inCockpit
-                PartKind.COCKPIT -> inCockpit
-                PartKind.STROBES -> strobeOn
-                else -> true
+        for (c in listOfNotNull(own, mate)) {
+            val inside = inCockpit && c === own
+            val skin = c.shape.skin
+            GLES30.glUniform4f(loc(litProgram, "uSkin"), skin.panelM, skin.sweep, skin.gloss, skin.wear)
+            GLES30.glUniform1f(loc(litProgram, "uTwoGreys"), if (skin.twoGreys) 1f else 0f)
+            drawParts(litProgram, c) { k ->
+                when (k) {
+                    PartKind.CANOPY, PartKind.NOZZLE_GLOW -> false
+                    PartKind.PILOT, PartKind.NOSE -> !inside
+                    PartKind.COCKPIT -> inside
+                    PartKind.STROBES -> strobeOn
+                    PartKind.PYLON -> airLaunch
+                    else -> true
+                }
             }
         }
         GLES30.glUniform1i(loc(litProgram, "uDetail"), 0)
@@ -470,8 +508,9 @@ class SceneRenderer : GLSurfaceView.Renderer {
             cloudMesh.draw()
         }
 
-        val trailFloats = trails.build(eye, t.timeS, trailData)
-        if (trailFloats > 0) {
+        for (tr in if (mate == null) listOf(trails) else listOf(trails, companionTrails)) {
+            val trailFloats = tr.build(eye, t.timeS, trailData)
+            if (trailFloats == 0) continue
             trailMesh.update(trailData, trailFloats)
             GLES30.glUseProgram(trailProgram)
             atmosphere(trailProgram)
@@ -479,24 +518,22 @@ class SceneRenderer : GLSurfaceView.Renderer {
             trailMesh.draw()
         }
 
-        if (!inCockpit) {
-            GLES30.glUseProgram(litProgram)
-            GLES30.glUniform1f(loc(litProgram, "uAlpha"), 1f)
-            drawParts(litProgram, t, rel) { it == PartKind.CANOPY }
-        }
+        GLES30.glUseProgram(litProgram)
+        GLES30.glUniform1f(loc(litProgram, "uAlpha"), 1f)
+        for (c in listOfNotNull(own, mate)) if (!inCockpit || c !== own) drawParts(litProgram, c) { it == PartKind.CANOPY }
 
         if (t.afterburner > 0.05 && !t.crashed) {
             GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE)
             GLES30.glUseProgram(litProgram)
             GLES30.glUniform1i(loc(litProgram, "uUnlit"), 1)
             GLES30.glUniform1f(loc(litProgram, "uAlpha"), t.afterburner.toFloat())
-            drawParts(litProgram, t, rel) { it == PartKind.NOZZLE_GLOW }
+            drawParts(litProgram, own) { it == PartKind.NOZZLE_GLOW }
             GLES30.glUniform1f(loc(litProgram, "uAlpha"), (0.35 + 0.65 * t.afterburner).toFloat())
             val flicker = 1.0 + 0.06 * sin(t.timeS * 47.0)
             // A rocket's plume balloons out as the air thins.
             val spread = if (spec.engineKind == EngineKind.ROCKET) 1.0 + 3.0 * smoothstep(15000.0, 60000.0, altitude) else 1.0
-            val length = ((2.0 + 5.0 * t.afterburner) * flicker * model3d.flameLength * (0.6 + 0.4 * spread)).toFloat()
-            val width = (model3d.flameWidth * spread).toFloat()
+            val length = ((2.0 + 5.0 * t.afterburner) * flicker * own.shape.flameLength * (0.6 + 0.4 * spread)).toFloat()
+            val width = (own.shape.flameWidth * spread).toFloat()
             if (!inCockpit) for (n in spec.nozzles) {
                 worldModel(rel + t.attitude.rotate(n), t.attitude, length, width)
                 setMatrices(litProgram)
@@ -555,11 +592,13 @@ class SceneRenderer : GLSurfaceView.Renderer {
     }
 
     /** Draws the aircraft's parts for which [include] is true, each moved to where it is now. */
-    private fun drawParts(program: Int, t: Telemetry, rel: Vec3, include: (PartKind) -> Boolean) {
-        for ((part, mesh) in parts) {
+    private fun drawParts(program: Int, craft: Craft, include: (PartKind) -> Boolean) {
+        val t = craft.t
+        val sweepRad = craft.sweepRad
+        for ((part, mesh) in craft.parts) {
             if (!include(part.kind)) continue
-            val angle = partAngle(part, t) ?: continue
-            worldModel(rel, t.attitude)
+            val angle = partAngle(part, craft) ?: continue
+            worldModel(craft.rel, t.attitude)
             val sp = part.swingPivot
             if (sp != null && sweepRad != 0.0) {
                 // A swing wing turns back about its pivot, the tip moving aft on each side.
@@ -589,9 +628,10 @@ class SceneRenderer : GLSurfaceView.Renderer {
      * How far a part is turned about its hinge, in radians, or null to leave it out.
      * Signs: a positive turn about a +y hinge moves a trailing edge down; see Meshes.
      */
-    private fun partAngle(part: Part, t: Telemetry): Double? {
+    private fun partAngle(part: Part, craft: Craft): Double? {
         val side = part.side
-        val spec = FlightSession.sim.spec
+        val spec = craft.spec
+        val t = craft.t
         val gearRetract = 1 - smoothstep(0.2, 1.0, t.gearPosition)
         val doors = (t.gearPosition * 5).coerceIn(0.0, 1.0)
         // How far each wing's spoilers or split rudders open for roll and yaw.
@@ -606,7 +646,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
             PartKind.FLAP -> Math.toRadians(30.0) * t.flapPosition
             PartKind.ELEVON -> t.elevatorRad - side * t.aileronRad
             PartKind.ELEVATOR -> t.elevatorRad
-            PartKind.WINGTIP -> side * sweepRad
+            PartKind.WINGTIP -> side * craft.sweepRad
             PartKind.SPOILER -> -Math.toRadians(45.0 * rollShare + 40.0 * t.speedBrakePosition).coerceAtMost(Math.toRadians(60.0))
             PartKind.DRAG_RUDDER_UPPER -> -beak
             PartKind.DRAG_RUDDER_LOWER -> beak

@@ -99,7 +99,7 @@ only pass/fail.
   separate view at full resolution. Anything that maps HUD pixels to 3D angles must use the
   HUD's own size, never the GL surface's.
 
-- **Six aircraft share one flight model** (`Aircraft.all` in `physics/AircraftSpec.kt`).
+- **Seven aircraft share one flight model** (`Aircraft.all` in `physics/AircraftSpec.kt`).
   Fly-by-wire gains are scaled by each aircraft's inertia over its control power, relative
   to the fighter (`FlightSim.pitchNorm` etc.), so a bomber and the rocket plane respond
   alike. The fly-by-wire feeds forward 80% of the elevator that trims the current angle of
@@ -128,18 +128,31 @@ only pass/fail.
 - **Moving `cockpit`, `nozzles` or `wingtip` in `AircraftSpec` moves the eye, the flames and
   the trails**, so change them with the model. Gear contact points also change how it lands.
 - **Models are built from `ModelKit`** (hull sections, wings, intakes, gear, cockpit):
-  `ModelFighter`, `ModelBombers`, `ModelHighSpeed`. Gear bays are painted by `gearBay`, a gear
+  `ModelFighter`, `ModelBombers`, `ModelHighSpeed`, `ModelMach3Bomber`. Gear bays are painted by `gearBay`, a gear
   part, so they only show with the gear down; doors sit 5 cm inside the skin when shut, or
   slivers show outside the hull.
 - **The light comes from `TimeOfDay` / `Daylight`**, picked up every frame. Midday must light
   level ground at about 1 (`SceneryTest`), or every ground colour shifts. Its constant names
   are saved in settings (`timeOfDay`): never rename one.
 - **Swing-wing parts turn about `Part.swingPivot`** (about +z by side x sweep) before their
-  own hinge; gear legs and doors turn by `Part.travel` when retracted.
+  own hinge; gear legs and doors turn by `Part.travel` when retracted. Folding wingtips use the
+  same "sweep" numbers (`SweepSpec.foldingTips`), but are `WINGTIP` parts hinged about +x.
+- **The wing drop is one simulated aircraft and one that isn't.** The pilot's aircraft is
+  always `FlightSession.sim`; the other is `Telemetry.companion`. While they are joined it is
+  placed at `AirLaunch.HANG`; after the drop the bomber is a `Carrier`, which follows a path.
+  Dropping from the bomber's cockpit replaces `sim` with the rocket plane's
+  (`FlightSim.dropRocket`). `AirLaunch.ON_BOMBER_DRAWING` leaves 0.17 m between the rocket
+  plane's wingtips and the bomber on each side, so moving it, or reshaping the bomber's inner
+  engines, runs them into each other (`AirLaunchTest`).
+- **`SceneRenderer.drawParts` takes a `Craft`** (shape, snapshot, place), because two aircraft
+  can be in the picture. Don't read `FlightSession.sim.spec` below it.
+- **The airport marker comes from the camera that drew the frame** (`AirportSight`, made in
+  `SceneRenderer.draw`), in shares of the picture, so it fits every view and any Graphics
+  setting. It lowers distant points by d^2 / 2R as `TERRAIN_VS` does: change both together.
 - **The aircraft choice is saved as the spec id** (`Settings.aircraft`: asf, swb, fwb, m3r,
-  hb, rp). Never change an id; an unknown one falls back to the fighter.
-- **Only the GL thread replaces `FlightSession.sim`** (on `Command.SelectAircraft`), except
-  on a cold start before it runs.
+  m3b, hb, rp). Never change an id; an unknown one falls back to the fighter.
+- **Only the GL thread replaces `FlightSession.sim`** (on `Command.SelectAircraft` and
+  `Command.Drop`), except on a cold start before it runs.
 
 - **When editing files with Python on Windows, pass `encoding="utf-8"`.** The default is
   cp1252, which once turned the HUD's `·` into invalid UTF-8.

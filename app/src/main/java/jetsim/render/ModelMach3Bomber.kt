@@ -23,9 +23,9 @@ import kotlin.math.abs
 import kotlin.math.sign
 
 /**
- * The six-engine Mach 3 bomber. Its outline follows the dimensioned three-view drawing of the
- * XB-70A in the maker's Standard Aircraft Characteristics, measured to about 0.1 m. The
- * drawing's origin here is 28 m behind the nose, level with the wing.
+ * The six-engine Mach 3 bomber. Its outline follows a dimensioned three-view drawing of the
+ * XB-70 class, measured to about 0.1 m, and photographs. The drawing's origin here is 28 m
+ * behind the nose, level with the wing.
  */
 internal object ModelMach3Bomber {
     private fun station(side: Double, y: Double, le: Double, te: Double, z: Double, above: Double, below: Double = above, flap: Double = 0.2) =

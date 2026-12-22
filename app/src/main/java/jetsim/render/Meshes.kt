@@ -142,6 +142,8 @@ enum class PartKind {
     SPOILER, DRAG_RUDDER_UPPER, DRAG_RUDDER_LOWER,
     NOSE_GEAR, MAIN_GEAR, NOSE_DOOR, MAIN_DOOR,
     STROBES, NOZZLE_GLOW,
+    /** What a bomber carries the rocket plane on: only there on a wing drop. */
+    PYLON,
 }
 
 /**

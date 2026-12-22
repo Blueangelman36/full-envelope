@@ -28,6 +28,8 @@ enum class StartPoint(val label: String, val brakes: Boolean, val flaps: Double)
     RUNWAY("Runway, ready for take-off", true, 0.5),
     /** Released from under a carrier aircraft's wing, rocket not yet lit. */
     DROP("Drop launch, 45,000 ft", false, 0.0),
+    /** Rocket plane and bomber joined, in either one's cockpit, until the drop ([AirLaunch]). */
+    MATED("Under the bomber's wing, 45,000 ft", false, 0.0),
     AIR_LOW("In the air, 10,000 ft", false, 0.0),
     /** At the aircraft's own cruise height and speed ([AircraftSpec.cruiseAltM]). */
     HIGH_FAST("High and fast", false, 0.0),
@@ -89,6 +91,10 @@ data class Telemetry(
     val crashReason: String,
     val flameout: Boolean,
     val timeS: Double,
+    /** The other aircraft of a wing drop; null in every other flight. */
+    val companion: LaunchMate? = null,
+    /** The rocket plane is hanging from the bomber and can be dropped now. */
+    val canDrop: Boolean = false,
 )
 
 /** Where and how fast an air start begins. */
@@ -195,13 +201,18 @@ class FlightSim(val spec: AircraftSpec) {
             StartPoint.RUNWAY, StartPoint.DROP -> 0.0
             else -> {
                 val c = startConditions(spec, start)
-                trimThrottle(spec, c.altM, c.speedMs, spec.emptyMassKg + c.fuelKg, startFlaps(spec, start), if (c.gear) 1.0 else 0.0, c.gammaDeg)
+                val load = if (start == StartPoint.MATED) AirLaunch.massKg else 0.0
+                trimThrottle(spec, c.altM, c.speedMs, spec.emptyMassKg + c.fuelKg + load, startFlaps(spec, start), if (c.gear) 1.0 else 0.0, c.gammaDeg)
             }
         }
 
         fun startConditions(spec: AircraftSpec, start: StartPoint): AirStart = when (start) {
             StartPoint.RUNWAY, StartPoint.AIR_LOW -> AirStart(3048.0, if (spec.maxMach < 1.0) 180.0 else 220.0, 0.0, 0.0, false, spec.fuelCapacityKg)
             StartPoint.DROP -> AirStart(13716.0, 0.8 * Atmosphere.at(13716.0).speedOfSound, 0.0, -20000.0, false, spec.fuelCapacityKg)
+            // Heading for the airfield, a minute and a half short of it, so a drop on the way
+            // leaves it in gliding range. The bomber has half its fuel, or it couldn't hold the height.
+            StartPoint.MATED -> AirStart(13716.0, 0.8 * Atmosphere.at(13716.0).speedOfSound, 0.0, -30000.0, false,
+                spec.fuelCapacityKg * (if (spec.engineKind == EngineKind.ROCKET) 1.0 else 0.5))
             StartPoint.HIGH_FAST -> AirStart(
                 spec.cruiseAltM, spec.cruiseMach * Atmosphere.at(spec.cruiseAltM).speedOfSound, 0.0, 0.0, false,
                 if (spec.engineKind == EngineKind.ROCKET) 0.0 else spec.fuelCapacityKg,
@@ -257,7 +268,14 @@ class FlightSim(val spec: AircraftSpec) {
         reset(spec.starts.first())
     }
 
-    val massKg get() = spec.emptyMassKg + fuelKg
+    /** Flying the bomber: the rocket plane is still on its wing. */
+    private var carrying = false
+    /** Flying the rocket plane: the bomber it is on, or has left. */
+    private var carrier: Carrier? = null
+    private var hanging = false
+    private var dropTime = 0.0
+
+    val massKg get() = spec.emptyMassKg + fuelKg + if (carrying) AirLaunch.massKg else 0.0
     val altitudeM get() = GROUND_Z - position.z
     /** Ground height under a world point (NED). */
     private fun groundZ(p: Vec3) = GROUND_Z - Terrain.height(p.y, p.x)
@@ -270,6 +288,7 @@ class FlightSim(val spec: AircraftSpec) {
     }
 
     fun toggleGear() {
+        if (hanging) return   // the gear is folded against the bomber's pylon
         // A real gear handle won't raise the gear with weight on the wheels.
         if (gearDown && wheelsLoaded) return
         gearDown = !gearDown
@@ -289,6 +308,9 @@ class FlightSim(val spec: AircraftSpec) {
         wingSweep = 0.0
         aeroSpec = spec
         strut.fill(0.0)
+        carrying = start == StartPoint.MATED && spec.engineKind != EngineKind.ROCKET
+        carrier = null
+        hanging = false
         when (start) {
             StartPoint.RUNWAY -> {
                 // Wheels just touching; the struts settle in the first second.
@@ -306,6 +328,13 @@ class FlightSim(val spec: AircraftSpec) {
                 fuelKg = c.fuelKg
                 airStart(c, startThrottle(spec, start), flaps)
             }
+        }
+        if (start == StartPoint.MATED && !carrying) {
+            // The bomber is trimmed for the pair of them, and the rocket plane takes its attitude.
+            val b = FlightSim(AirLaunch.bomber).also { it.reset(StartPoint.MATED) }
+            carrier = Carrier(b.position, b.velocity, b.attitude)
+            hanging = true
+            hang()
         }
         gearPosition = if (gearDown) 1.0 else 0.0
         if (spec.sweep != null) {
@@ -341,6 +370,65 @@ class FlightSim(val spec: AircraftSpec) {
         pendingInput = PilotInput(throttle = throttle, flaps = flaps)
     }
 
+    /** Whether the rocket plane can be let go: it is there, and it isn't being taxied about. */
+    val canDrop get() = !crashed && (hanging || (carrying && !wheelsLoaded))
+
+    /** Flying the rocket plane: lets go of the bomber. */
+    fun drop() {
+        if (!hanging) return
+        hanging = false
+        dropTime = time
+        // The controls were free to move under the wing; start flying from neutral.
+        lastSurfaces = Surfaces(0.0, 0.0, 0.0)
+        pitchIntegrator = 0.0
+        wasAirborne = true
+    }
+
+    /**
+     * Flying the bomber: lets the rocket plane go, and returns the flight in its cockpit.
+     * This bomber's own flight ends here; a [Carrier] takes it home. Null if there is nothing to drop.
+     */
+    fun dropRocket(): FlightSim? {
+        if (!carrying || !canDrop) return null
+        val from = this
+        return FlightSim(AirLaunch.rocket).apply {
+            reset(StartPoint.DROP)
+            carrier = Carrier(from.position, from.velocity, from.attitude)
+            time = from.time
+            dropTime = time
+            hang()
+            velocity += from.attitude.rotate(from.omega cross AirLaunch.HANG)
+            omega = from.omega
+            input = pendingInput
+        }
+    }
+
+    /** Puts the rocket plane on the bomber's pylon. */
+    private fun hang() {
+        val c = carrier ?: return
+        attitude = c.attitude
+        position = c.position + c.attitude.rotate(AirLaunch.HANG)
+        velocity = c.velocity
+        omega = Vec3.ZERO
+    }
+
+    /** One step on the pylon: carried along, engine off, the controls free to try. */
+    private fun stepHanging(dt: Double) {
+        val c = carrier ?: return
+        c.step(dt, null)
+        hang()
+        val atm = Atmosphere.at(altitudeM)
+        val air = attitude.inverseRotate(velocity)
+        actuators(dt, air.length() / atm.speedOfSound, atm)
+        val s = Surfaces(-input.pitch * spec.elevatorMax, input.roll * spec.aileronMax, input.yaw * spec.rudderMax)
+        lastAero = Aero.compute(aeroSpec, air, omega, atm, s, gearPosition, speedBrakePosition, flapPosition)
+        lastSurfaces = s
+        engineWet = 0.0
+        lastThrust = 0.0
+        lastFlow = 0.0
+        lastSpecificForceBody = attitude.inverseRotate(Vec3(0.0, 0.0, -G))
+    }
+
     /** Puts the aircraft somewhere in flight, gear up, engines at [throttle]. For tests. */
     fun place(position: Vec3, velocity: Vec3, attitude: Quat, throttle: Double) {
         reset(StartPoint.AIR_LOW)
@@ -367,6 +455,8 @@ class FlightSim(val spec: AircraftSpec) {
         if (crashed) return
         input = pendingInput
         time += dt
+        if (hanging) return stepHanging(dt)
+        carrier?.step(dt, time - dropTime)
 
         val atm = Atmosphere.at(altitudeM)
         val airVelBody = attitude.inverseRotate(velocity)
@@ -380,6 +470,7 @@ class FlightSim(val spec: AircraftSpec) {
         lastThrust = thrust
 
         var forceBody = aero.forceBody + Vec3(thrust, 0.0, 0.0)
+        if (carrying) forceBody += airVelBody * (-0.5 * atm.density * airVelBody.length() * AirLaunch.DRAG_AREA_M2)
         var momentBody = aero.momentBody + reactionControl(aero.qbar)
 
         val (gearForceWorld, gearMomentBody) = groundContact()
@@ -528,7 +619,8 @@ class FlightSim(val spec: AircraftSpec) {
         val t = input.throttle.coerceIn(0.0, 1.0)
         if (spec.engineKind == EngineKind.ROCKET) {
             // Off below 5%; lit, the throttle runs from the lowest stable setting to full.
-            val cmd = if (t < 0.05 || fuelKg <= 0.0) 0.0 else spec.rocketMinThrottle + (1 - spec.rocketMinThrottle) * ((t - 0.05) / 0.95)
+            val clear = carrier == null || time - dropTime > AirLaunch.IGNITION_DELAY_S
+            val cmd = if (t < 0.05 || fuelKg <= 0.0 || !clear) 0.0 else spec.rocketMinThrottle + (1 - spec.rocketMinThrottle) * ((t - 0.05) / 0.95)
             engineWet += (cmd - engineWet) * min(1.0, dt / spec.spoolSeconds)
             if (cmd == 0.0 && engineWet < 0.02) engineWet = 0.0
             val thrust = thrust(spec, 0.0, engineWet, atm, mach)
@@ -704,11 +796,14 @@ class FlightSim(val spec: AircraftSpec) {
             aileronRad = lastSurfaces.aileron,
             rudderRad = lastSurfaces.rudder,
             stall = stall,
-            stallWarning = !wheelsLoaded && tas > 20 && (abs(alpha) > stallAngle - 3.0.rad() || stall > 0.05),
+            stallWarning = !wheelsLoaded && !hanging && tas > 20 && (abs(alpha) > stallAngle - 3.0.rad() || stall > 0.05),
             crashed = crashed,
             crashReason = crashReason,
             flameout = fuelKg <= 0.0,
             timeS = time,
+            companion = carrier?.let { LaunchMate(AirLaunch.bomber, it.position, it.attitude, it.velocity, hanging) }
+                ?: if (carrying) LaunchMate(AirLaunch.rocket, position + attitude.rotate(AirLaunch.HANG), attitude, velocity, true) else null,
+            canDrop = canDrop,
         )
     }
 }

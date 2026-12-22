@@ -14,6 +14,7 @@ import android.os.Build
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
+import jetsim.physics.AirLaunch
 import jetsim.physics.Aircraft
 import jetsim.physics.AircraftSpec
 import jetsim.physics.EngineKind
@@ -54,7 +55,7 @@ class HudView(
     private val host: HudHost,
 ) : View(context) {
 
-    private enum class Action { GEAR, FLAPS, BRAKE, SPEEDBRAKE, VIEW, MENU }
+    private enum class Action { GEAR, FLAPS, BRAKE, SPEEDBRAKE, VIEW, DROP, MENU }
     private enum class Page { MAIN, SETTINGS, AIRCRAFT }
     private class Button(val action: Action, val rect: RectF)
     private class MenuItem(val label: String, val rect: RectF, val onTap: () -> Unit)
@@ -172,7 +173,7 @@ class HudView(
         val bh = unit * 1.7f
         val gap = unit * 0.8f
         var y = h * 0.22f
-        for (a in listOf(Action.GEAR, Action.FLAPS, Action.BRAKE, Action.SPEEDBRAKE, Action.VIEW)) {
+        for (a in listOf(Action.GEAR, Action.FLAPS, Action.BRAKE, Action.SPEEDBRAKE, Action.VIEW, Action.DROP)) {
             buttons += Button(a, RectF(right - bw, y, right, y + bh))
             y += bh + gap
         }
@@ -354,7 +355,8 @@ class HudView(
     /** Controls this aircraft doesn't have: not drawn, and touches there move the camera. */
     private fun absent(a: Action): Boolean {
         val spec = FlightSession.sim.spec
-        return (a == Action.FLAPS && !spec.hasFlaps) || (a == Action.SPEEDBRAKE && !spec.hasSpeedBrake)
+        return (a == Action.FLAPS && !spec.hasFlaps) || (a == Action.SPEEDBRAKE && !spec.hasSpeedBrake) ||
+            (a == Action.DROP && !FlightSession.telemetry.canDrop)
     }
 
     private fun press(a: Action) {
@@ -371,6 +373,11 @@ class HudView(
                 val all = CameraView.entries
                 FlightSession.view = all[(FlightSession.view.ordinal + 1) % all.size]
                 hintUntil = System.currentTimeMillis() + 3500
+            }
+            Action.DROP -> {
+                // From the bomber's cockpit you go with the rocket plane, so its controls take over: engine off.
+                if (FlightSession.sim.spec.engineKind != EngineKind.ROCKET) setControlsFor(AirLaunch.rocket, StartPoint.DROP)
+                FlightSession.commands += Command.Drop
             }
             Action.MENU -> openMenu()
         }
@@ -455,6 +462,11 @@ class HudView(
         if (now < hintUntil) drawCameraHint(canvas)
         if (now < updateBannerUntil && update is UpdateStatus.Available) {
             label(canvas, "${update.release.name} is out · MENU to download it", width / 2f, height - margin - unit * 1.6f, color = amberColor, size = baseText * 0.8f)
+        }
+        if (t.canDrop && now >= updateBannerUntil) {
+            val s = if (FlightSession.sim.spec.engineKind == EngineKind.ROCKET) "On the bomber's wing · DROP to let go, then open the throttle"
+            else "Rocket plane on the right wing · DROP takes you into its cockpit"
+            label(canvas, s, width / 2f, height - margin - unit * 1.6f, color = amberColor, size = baseText * 0.8f)
         }
         if (settings.showFrameRate) {
             label(canvas, "%.0f fps".format(FlightSession.frameRate), margin + insetLeft, margin + unit * 0.8f, align = Paint.Align.LEFT, size = baseText * 0.75f)
@@ -621,7 +633,8 @@ class HudView(
         if (a.distanceM > AIRPORT_CLOSE_M) {
             val tip = min(min(y(0), y(1)), min(y(2), y(3))) - unit * 0.25f
             caret(canvas, mx, tip, 0f, unit * 0.45f)
-            label(canvas, "AIRPORT", mx, tip - unit * 0.95f, color = airportColor, size = baseText * 0.7f)
+            // No word at the edges, where it would run under the throttle or the buttons.
+            if (mx > throttleRect.right + unit * 2f && mx < buttons.first().rect.left - unit * 2f) label(canvas, "AIRPORT", mx, tip - unit * 0.95f, color = airportColor, size = baseText * 0.7f)
         }
         line.color = hudColor
     }
@@ -775,7 +788,7 @@ class HudView(
         val pct = (throttle * 100).roundToInt()
         when {
             rocket -> {
-                val lit = throttle >= 0.05 && t.fuelKg > 0
+                val lit = throttle >= 0.05 && t.fuelKg > 0 && !t.canDrop
                 label(canvas, if (lit) "$pct%" else "OFF", r.centerX(), r.top - unit * 0.5f, color = if (lit) amberColor else hudColor)
                 val burn = if (t.enduranceS.isFinite()) "BURN %d s".format(t.enduranceS.roundToInt()) else "PROP %d".format(t.fuelKg.roundToInt())
                 label(canvas, burn, r.left - unit * 0.3f, r.bottom + unit * 1.0f, align = Paint.Align.LEFT, size = baseText * 0.75f)
@@ -806,13 +819,17 @@ class HudView(
                 Action.BRAKE -> "BRAKE" to brakes
                 Action.SPEEDBRAKE -> "SPD BRK" to speedBrake
                 Action.VIEW -> FlightSession.view.label.uppercase() to false
+                Action.DROP -> "DROP" to false
                 Action.MENU -> "MENU" to false
             }
-            fill.color = if (active) Color.argb(170, 40, 120, 64) else Color.argb(90, 0, 0, 0)
+            val drop = b.action == Action.DROP
+            fill.color = if (drop) Color.argb(190, 90, 64, 10) else if (active) Color.argb(170, 40, 120, 64) else Color.argb(90, 0, 0, 0)
+            line.color = if (drop) amberColor else hudColor
             canvas.drawRoundRect(b.rect, unit * 0.4f, unit * 0.4f, fill)
             canvas.drawRoundRect(b.rect, unit * 0.4f, unit * 0.4f, line)
-            label(canvas, title, b.rect.centerX(), b.rect.centerY() + unit * 0.25f, size = baseText * 0.72f)
+            label(canvas, title, b.rect.centerX(), b.rect.centerY() + unit * 0.25f, size = baseText * 0.72f, color = if (drop) amberColor else hudColor)
         }
+        line.color = hudColor
         if (!settings.touchStick && !tilt.available) {
             label(canvas, "No tilt sensor: switch to touch stick in MENU", width / 2f, height * 0.9f, color = amberColor)
         }

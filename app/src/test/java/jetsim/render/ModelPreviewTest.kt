@@ -58,7 +58,7 @@ class ModelPreviewTest {
             PartKind.SPEED_BRAKE -> -Math.toRadians(55.0) * pose.brake
             PartKind.NOSE_GEAR, PartKind.MAIN_GEAR -> if (pose.gear < 0.01) null else part.travel * retract
             PartKind.NOSE_DOOR, PartKind.MAIN_DOOR -> part.travel * min(1.0, pose.gear * 5)
-            PartKind.STROBES, PartKind.NOZZLE_GLOW, PartKind.COCKPIT -> null
+            PartKind.STROBES, PartKind.NOZZLE_GLOW, PartKind.COCKPIT, PartKind.PYLON -> null
             else -> 0.0
         }
     }

@@ -1,5 +1,6 @@
 package jetsim.render
 
+import jetsim.physics.AirLaunch
 import jetsim.physics.AircraftSpec
 import jetsim.physics.Vec3
 import jetsim.render.ModelKit.UP
@@ -440,6 +441,20 @@ internal object ModelBombers {
             parts += ModelKit.door(if (pair == 0) PartKind.NOSE_DOOR else PartKind.MAIN_DOOR, fus.under(x + 1.2, s * 58.0), fus.under(x - 1.2, s * 58.0), fus.under(x, s * 24.0) - fus.under(x, s * 58.0), s, skin, 75.0)
         }
         for (i in 4..5) parts += ModelKit.gearLeg(spec, i, -0.85, 0.40, listOf(0.0 to 0.0), PartKind.MAIN_GEAR, Vec3.X, sign(spec.gear[i].position.y) * Math.toRadians(-90.0), 0.09)
+        // The rocket plane's pylon, and the slot its upper fin sits in (see AirLaunch).
+        val hang = AirLaunch.ON_BOMBER_DRAWING
+        val right = Planform(listOf(
+            station(1.0, 1.20, 13.4, 3.7, -1.52, 0.58, 0.52), station(1.0, 6.00, 9.8, 1.1, -1.42, 0.44, 0.40),
+        ), UP)
+        parts += Part(PartKind.PYLON, mesh {
+            val u = right.uAt(hang.y)
+            for (upper in listOf(true, false)) line(right, u, 0.76, u, 0.995, 0.62, ModelKit.intakeDark, upper)
+            panelOf(Planform(listOf(
+                Planform.Station(Vec3(9.9, hang.y, -1.40), Vec3(3.9, hang.y, -1.40), 0.24, 0.24),
+                Planform.Station(Vec3(11.2, hang.y, -0.72), Vec3(4.6, hang.y, -0.72), 0.26, 0.26),
+                Planform.Station(Vec3(10.6, hang.y, -0.56), Vec3(5.2, hang.y, -0.56), 0.16, 0.16),
+            ), Vec3.Y), 0.0, 1.0, 0.0, 1.0, skin, nu = 4, nv = 8)
+        })
         parts += ModelKit.cockpit(eye, 0.9)
         parts += ModelKit.strobes(fin.at(1.0, 0.5), Vec3(0.0, 0.0, 1.98))
         return ModelKit.shaded(parts, spec.nozzles.flatMap { n -> listOf(n + Vec3(0.0, -0.74, 0.0) to 0.6, n + Vec3(0.0, 0.74, 0.0) to 0.6) })

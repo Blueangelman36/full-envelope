@@ -214,6 +214,7 @@ data class AircraftSpec(
         StartPoint.HIGH_FAST ->
             if (engineKind == EngineKind.ROCKET) "Re-entry, %,d ft, Mach %.0f".format((cruiseAltM * 3.28084 / 1000).toInt() * 1000, cruiseMach)
             else "High and fast, %,d ft, Mach %.1f".format((cruiseAltM * 3.28084 / 1000).toInt() * 1000, cruiseMach)
+        StartPoint.MATED -> if (engineKind == EngineKind.ROCKET) "Under the bomber's wing, 45,000 ft" else "Carrying the rocket plane, 45,000 ft"
         else -> start.label
     }
 }
@@ -544,7 +545,7 @@ object Aircraft {
             Vec3(0.75, -18.1, 0.45), Vec3(0.75, 18.1, 0.45), Vec3(6.6, -10.3, 0.35), Vec3(6.6, 10.3, 0.35),
         ),
         wingtip = Vec3(-10.2, 28.2, -0.47),
-        starts = JET_STARTS, cruiseAltM = 10668.0, cruiseMach = 0.78,
+        starts = JET_STARTS + StartPoint.MATED, cruiseAltM = 10668.0, cruiseMach = 0.78,
         // "Rotating" only unloads the front wheels: the tandem gear can't tip the nose up much.
         rotateSpeedMs = 72.0, climbPitchDeg = 5.0, approachSpeedMs = 70.0,
         lengthM = 48.5,
@@ -593,7 +594,7 @@ object Aircraft {
         cockpit = Vec3(3.75, 0.0, -0.60),
         nozzles = listOf(Vec3(-7.8, 0.0, 0.0)),
         wingtip = Vec3(-3.3, 3.4, -0.04),
-        starts = listOf(StartPoint.DROP, StartPoint.HIGH_FAST, StartPoint.APPROACH),
+        starts = listOf(StartPoint.DROP, StartPoint.MATED, StartPoint.HIGH_FAST, StartPoint.APPROACH),
         cruiseAltM = 61000.0, cruiseMach = 5.0,
         rotateSpeedMs = 999.0, climbPitchDeg = 0.0, approachSpeedMs = 145.0,
         approachGlideDeg = 20.0, approachFuelFraction = 0.0,

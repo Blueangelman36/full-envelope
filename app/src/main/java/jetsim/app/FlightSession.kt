@@ -28,6 +28,8 @@ sealed interface Command {
     /** Fly another aircraft (by [AircraftSpec.id]), from [start] or its first start point. */
     data class SelectAircraft(val id: String, val start: StartPoint? = null) : Command
     data object ToggleGear : Command
+    /** Lets the rocket plane go from under the bomber's wing; whoever was flying is then in the rocket plane. */
+    data object Drop : Command
 }
 
 /**
@@ -37,7 +39,7 @@ sealed interface Command {
  * snapshot. Kept in an object so it outlives the activity being recreated.
  */
 object FlightSession {
-    /** Replaced only by the GL thread (on [Command.SelectAircraft]), or before it starts. */
+    /** Replaced only by the GL thread (on [Command.SelectAircraft] and [Command.Drop]), or before it starts. */
     @Volatile var sim = FlightSim(Aircraft.stealthFighter)
     val commands = ConcurrentLinkedQueue<Command>()
 

@@ -9,10 +9,10 @@ ground to the edge of space. You fly by tilting the phone. Built in the spirit o
 code here are original; the aircraft are modelled from scratch after the real ones of their
 class.
 
-**Status: Phase 2** (2026-12-06). Six aircraft, each with its own flight model and 3D
+**Status: Phase 2** (2026-12-22). Seven aircraft, each with its own flight model and 3D
 model with moving parts: a stealth fighter, a swing-wing bomber, a flying-wing bomber, a
-Mach 3 reconnaissance jet, a heavy bomber and an air-launched rocket plane that reaches the
-edge of space. An airfield in farmland, with hills, lakes and a mountain range; tilt or
+Mach 3 reconnaissance jet, a Mach 3 bomber with folding wingtips, a heavy bomber and a rocket
+plane that drops from under the heavy bomber's wing and reaches the edge of space. An airfield in farmland, with hills, lakes and a mountain range; tilt or
 touch controls, a HUD, five camera views you can move; a settings page; and the app tells
 you when a new version is out. See [the plan](#plan).
 
@@ -72,6 +72,12 @@ can watch this repository's Releases page and install new versions for you.
   (**FLAPS DN**), about 150 knots,
   aim for the near end of the runway, ease the nose up just before touchdown, throttle to
   idle, **BRAKE**.
+- **Finding the airport**: everything in light blue is the airport marker. The number beside
+  the heading is how far it is; the arrow on the heading tape is which way it lies, and when
+  it is off the tape the arrow sits at the end to turn towards. Once it is in the picture an
+  arrow marked **AIRPORT** points at it, with the runway outlined. To land, get the runway
+  dead ahead with **N** at the top (its near end is the south one), about 1,000 ft up for
+  every 3 miles to go. Turn the marker off in **Settings**.
 - The fly-by-wire system holds the attitude when the phone is centred, limits you to the
   aircraft's g limit (9 g in the fighter), and won't let you pull past the stall.
 - The bottom button on the right, named after the current view, cycles the cameras: chase
@@ -98,8 +104,21 @@ aircraft. The app remembers the one you flew last. **MENU** lists each one's sta
 | Swing-wing bomber | Four-engine supersonic bomber whose wings swing from 15° to 67.5° | The wings move by themselves: forward with flaps or gear down, back between about Mach 0.55 and 0.9 (**WING** under the speed). Mach 1.2 at 30,000 ft. Long take-off run. |
 | Flying-wing bomber | Tailless stealth bomber, four buried engines, no afterburner | No flaps. It yaws with split surfaces at the wingtips, which open together as its speed brake. Mach 0.9 at 40,000 ft. Slow to pitch. |
 | Mach 3 reconnaissance jet | Twin-engine jet whose engines become ramjets at speed | Its engines give more and more thrust as it goes faster, up to Mach 3.2: keep the afterburner on and climb to 75,000 ft. No flaps, no speed brake; it lands fast (about 170 knots). Try **High and fast**. |
-| Heavy bomber | Eight-engine long-range subsonic bomber | Bicycle main gear and outrigger wheels under the wings: it takes off and lands nearly level (lift off by about 5°). Mach 0.88. Rolls slowly. |
-| Rocket plane | Rocket research plane dropped from a carrier at 45,000 ft | About 85 seconds of rocket: the throttle's bottom 5% is off, above that it burns (**BURN** shows the seconds left). Climb at 10° for Mach 6, or pull up steeply for 325,000 ft. Above the air, small thrusters steer it (**RCS** shows). Then it glides back steeply and fast, and lands on skids. |
+| Mach 3 bomber | Six-engine delta, 57.6 m long, with a small wing by the cockpit and wingtips that fold | The wingtips fold down by themselves, 25° near Mach 1 and 65° past Mach 1.5 (**WING** under the speed shows it), and come up for landing. Mach 3.1 at 73,000 ft with full afterburner. It weighs 215 t: lift off at about 195 knots, land at about 185, and start slowing early. No speed brake. |
+| Heavy bomber | Eight-engine long-range subsonic bomber | Bicycle main gear and outrigger wheels under the wings: it takes off and lands nearly level (lift off by about 5°). Mach 0.88. Rolls slowly. It can also start at 45,000 ft with the rocket plane on its wing. |
+| Rocket plane | Rocket research plane dropped from a bomber at 45,000 ft | About 85 seconds of rocket: the throttle's bottom 5% is off, above that it burns (**BURN** shows the seconds left). Climb at 10° for Mach 6, or pull up steeply for 325,000 ft. Above the air, small thrusters steer it (**RCS** shows). Then it glides back steeply and fast, and lands on skids. |
+
+**The wing drop.** Two start points put the rocket plane under the heavy bomber's right wing at
+45,000 ft and Mach 0.8, heading for the airport 17 miles away:
+
+- Rocket plane, **MENU → Under the bomber's wing**: the bomber flies itself. Look round, then
+  tap **DROP**.
+- Heavy bomber, **MENU → Carrying the rocket plane**: you fly the bomber, wherever you like. Tap
+  **DROP** and you go with the rocket plane, into its cockpit.
+
+You fall away with the engine off. Open the throttle once you are clear; the rocket won't light
+in the first second. The bomber flies straight on for five seconds, then turns left for home.
+The older **Drop launch** start, with no bomber in sight, is still there.
 
 On a jet without afterburner the top of the throttle reads **MAX**. **OVERSPEED** flashes
 past the aircraft's top Mach number, or past the airspeed its airframe is built for low down; buttons for things an aircraft doesn't have (flaps on the
@@ -117,6 +136,7 @@ Tap a setting to change it; each is kept between launches.
 | Graphics | High, Medium, Low | Medium and Low draw the 3D picture at 80% and 60% resolution (Low also draws fewer distant clouds). The HUD stays sharp. Try them if the picture stutters. |
 | Time of day | midday, evening, dusk, dawn | Where the sun is, and the colour of the light, sky and clouds. |
 | Units | knots and feet, km/h and metres | Speeds and heights on the HUD. Fuel is always kg. |
+| Airport marker | on, off | Shows where the airport is: its distance, which way to turn, and the runway outlined in the picture. |
 | Frame rate | shown, hidden | Frames per second, top left. Useful when reporting how it runs. |
 | Update check at start | on, off | Whether the app asks GitHub for a newer version when it opens. |
 | Check for updates now | | Asks straight away. |
@@ -182,7 +202,7 @@ Tap a setting to change it; each is kept between launches.
 |---|---|---|
 | 0 | Atmosphere, flight model, one jet, flat world, tilt control, HUD | **done**: flown on the owner's phone, runway to Mach 1.5 at 44,000 ft |
 | 1 | In-app update check, settings, README polish | **done**: seen on the owner's phone |
-| 2 | Six aircraft: stealth fighter, swing-wing bomber, flying-wing bomber, Mach-3 reconnaissance jet, heavy bomber, air-launched rocket plane | **built**: all six pass the flight tests; not yet flown on a phone |
+| 2 | Seven aircraft: stealth fighter, swing-wing bomber, flying-wing bomber, Mach 3 reconnaissance jet, Mach 3 bomber, heavy bomber, air-launched rocket plane | **built**: all pass the flight tests; the first six flown on the owner's phone (0.1.32), the Mach 3 bomber not yet |
 | 3 | Cockpit instruments, more camera views | |
 | 4 | More airports, wind, turbulence, weather, failures (terrain, clouds and time of day came early) | |
 
@@ -207,11 +227,18 @@ Every aircraft is also flown through the same checks (`AircraftTest`): sitting s
 brakes, taking off within the runway (the rocket plane is dropped instead), hands-off
 flight, rolling the right way, pulling up to near (and not past) its own g limit, its top
 speed at its own cruise height (fighter Mach 1.7–2.6; swing-wing 1.05–1.6; flying wing
-0.84–1.0; Mach 3 jet 2.95–3.6 at 75,000 ft; heavy bomber 0.80–0.96), and landing from the
+0.84–1.0; Mach 3 jet 2.95–3.6 at 75,000 ft; Mach 3 bomber 2.85–3.3 at 73,000 ft; heavy bomber 0.80–0.96), and landing from the
 approach and stopping on the runway. Then one each: the swing wings sweep back past
-Mach 0.9 and come forward for landing; the rocket plane burns for 60–100 s, passes Mach 4.5
+Mach 0.9 and come forward for landing; the folding wingtips stand at 25° near Mach 1.1, 65° at
+Mach 3 and flat on the runway; the rocket plane burns for 60–100 s, passes Mach 4.5
 (reaches about 5.8), climbs above 250,000 ft (about 328,000), turns in space on its
-thrusters, and survives re-entry. Last CI run: all pass. The 3D models are checked too:
+thrusters, and survives re-entry. Last CI run: all pass. `AirLaunchTest` covers the wing drop:
+the rocket plane stays on the pylon whatever the pilot does, fits between the bomber's body and
+its engines (0.17 m to spare each side), falls at least 8 m clear in two seconds with the stick
+held any way, lights only after the drop, and starts at the bomber's place and speed when
+dropped from the bomber's cockpit; the bomber holds 45,000 ft with it and turns for home
+without it. `AirportSightTest` checks that the airport marker sits on the runway in the
+picture and gives the right bearing. The 3D models are checked too:
 the wheels of every model reach exactly where its flight model puts them, and nothing else
 hangs lower; the points that scrape or crash follow the model's outline to 0.45 m; the front
 wheels carry the right share of the weight, and the tail clears the runway at the take-off
@@ -225,6 +252,14 @@ everything moved, and from the cockpit; CI keeps the pictures with each run as
 
 ## What is not verified
 
+- **The Mach 3 bomber, the airport marker and the wing drop (2026-12-22) have not been on a
+  phone.** They were checked by the tests and by drawing the game's own renderer and HUD on a
+  PC. The bomber's outline, laid over the drawing, agrees to about a line's width from the
+  side, above and in front. Its span, lengths and wing sweep are printed on that drawing; its
+  weights, thrust and top speed are as remembered, not looked up again, and it carries 100 of
+  about 136 tonnes of fuel so that it can use a 3,000 m runway. Handling is a guess tuned until
+  the tests passed. Nothing in the game stops the rocket plane flying through the bomber: they
+  don't collide. In flight, frame times on the PC are the same as before (18 to 20 ms).
 - **Phone testing so far is one phone** (the owner's): tilt directions work, frame rate
   is fine, and graphics pass 2 looks right in flight. Other phones, especially slower
   ones, are untried. If pitch feels backwards: **MENU → Settings → Pitch**.
@@ -234,23 +269,20 @@ everything moved, and from the cockpit; CI keeps the pictures with each run as
   (whether the phone's GPU computes the terrain exactly as the flight model does; it
   should, with integer hashing on both sides), and phones without a stencil buffer
   (terrain and shadow still draw, with small flaws).
-- The update check's first real test is this release (Phase 2): a phone with 0.1.13
-  should offer it under **MENU**.
-- Phase 2 has not been flown on a phone. The five new aircraft have only been seen as
-  software-drawn pictures (see above), not in the game's own renderer. Unchecked: how they
-  feel to fly by tilt; the rocket plane's flight to 350,000 ft (the sky, the ground
-  reaching to the horizon and the plume growing in thin air were written for it, but not
-  seen); the swing wings moving in flight; whether the bigger aircraft slow older phones.
+- The owner has 0.1.32 on a phone and says it works well (2026-12-22). That release has the
+  three sets of changes below, but no one has gone through these points one by one: each
+  aircraft's feel by tilt, the rocket plane's flight to 325,000 ft, the frame rate in each
+  scene, and whether bigger aircraft slow older phones.
 - The second set of changes of 2026-12-22 (reshaped aircraft, cockpit displays, farmland,
-  cloud shadows, time of day) has not been on a phone. It was checked the same way as the
+  cloud shadows, time of day) was checked the same way as the
   first set, below: every scene drawn on a PC, and each model laid over a three-view drawing
   of the real aircraft, where outlines agree to about a line's width nearly everywhere. On that
   laptop a frame near the ground takes 15 to 22 ms, against 18 to 25 ms before (ground noise
-  is now read from a texture). Unchecked: a phone's frame rate and loading time, and whether
+  is now read from a texture). Not measured: a phone's frame rate and loading time, and whether
   dusk is too dark on a phone screen outdoors.
 - The flight-model changes of 2026-12-22 (wheels and centre of gravity moved to match the
-  drawings; engines, drag, fuel use and ground effect corrected) have been flown only by the
-  tests' scripted pilot, never by hand. Every aircraft will feel different: the fighter
+  drawings; engines, drag, fuel use and ground effect corrected) made every aircraft feel
+  different: the fighter
   leaves the runway in about 390 m instead of 535 and climbs at 43,000 ft/min instead of
   31,000; the Mach 3 jet lifts off at 204 knots instead of 254; afterburners empty the tanks
   faster. The figures were compared with published ones as remembered, not looked up again.
@@ -259,11 +291,11 @@ everything moved, and from the cockpit; CI keeps the pictures with each run as
   40,000 ft with full fuel; the fighter gets to Mach 1.47 at 1,500 ft (real ones are kept near
   Mach 1.2), with **OVERSPEED** flashing.
 - The first graphics and HUD changes of 2026-12-22 (lighting, flames, trails, sky, ground patterns,
-  HUD layout) have not been on a phone. They were checked by running the game's own renderer
+  HUD layout) were checked by running the game's own renderer
   and HUD on a PC and drawing the result in a browser (WebGL 2), 17 scenes at 2340×1080 and
-  all six aircraft at 16:9 and 4:3. On that laptop's graphics chip a frame takes as long as
-  before (19 to 26 ms near the ground, old and new). Unchecked: whether the smaller text and
-  buttons are comfortable in the hand, and a phone's frame rate.
+  all six aircraft of the time at 16:9 and 4:3. On that laptop's graphics chip a frame takes as long as
+  before (19 to 26 ms near the ground, old and new). Not measured: a phone's
+  frame rate.
 - Each aircraft's figures are its class's public numbers, approximately; handling (how fast
   it rolls, how it lands) was tuned until the tests passed and may need adjusting by feel.
 
@@ -298,8 +330,8 @@ gradle testDebugUnitTest assembleDebug
 app/src/main/java/jetsim/physics   flight model (pure Kotlin, unit-tested)
 app/src/main/java/jetsim/render    OpenGL ES renderer, meshes, shaders
 app/src/main/java/jetsim/app       activity, HUD and controls, tilt input
-app/src/test/java/jetsim/physics   atmosphere, aerodynamics and handling tests, all six aircraft
-app/src/test/java/jetsim/render    3D models against the flight models; light and ground; trails; software-drawn previews
+app/src/test/java/jetsim/physics   atmosphere, aerodynamics and handling tests, every aircraft; the wing drop
+app/src/test/java/jetsim/render    3D models against the flight models; light and ground; trails; software-drawn previews; the airport marker
 release-kit.properties             app name and permanent application id
 tools/make-signing-key.ps1         one-time signing key setup
 .github/workflows/build.yml        test, build, sign, publish
