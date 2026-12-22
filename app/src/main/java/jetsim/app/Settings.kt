@@ -1,6 +1,7 @@
 package jetsim.app
 
 import android.content.SharedPreferences
+import jetsim.render.TimeOfDay
 
 /** How much the phone draws. Lower settings draw the 3D picture at a lower resolution. */
 enum class Graphics(val label: String, val renderScale: Float) {
@@ -30,6 +31,7 @@ data class Settings(
     val invertPitch: Boolean = false,
     val tiltSensitivity: TiltSensitivity = TiltSensitivity.NORMAL,
     val graphics: Graphics = Graphics.HIGH,
+    val timeOfDay: TimeOfDay = TimeOfDay.MIDDAY,
     val units: Units = Units.IMPERIAL,
     val showFrameRate: Boolean = false,
     val checkForUpdates: Boolean = true,
@@ -43,6 +45,7 @@ data class Settings(
             .putBoolean("invertPitch", invertPitch)
             .putString("tiltSensitivity", tiltSensitivity.name)
             .putString("graphics", graphics.name)
+            .putString("timeOfDay", timeOfDay.name)
             .putString("units", units.name)
             .putBoolean("showFrameRate", showFrameRate)
             .putBoolean("checkForUpdates", checkForUpdates)
@@ -58,6 +61,7 @@ data class Settings(
                 invertPitch = prefs.getBoolean("invertPitch", d.invertPitch),
                 tiltSensitivity = enumOr(prefs.getString("tiltSensitivity", null), d.tiltSensitivity),
                 graphics = enumOr(prefs.getString("graphics", null), d.graphics),
+                timeOfDay = enumOr(prefs.getString("timeOfDay", null), d.timeOfDay),
                 units = enumOr(prefs.getString("units", null), d.units),
                 showFrameRate = prefs.getBoolean("showFrameRate", d.showFrameRate),
                 checkForUpdates = prefs.getBoolean("checkForUpdates", d.checkForUpdates),

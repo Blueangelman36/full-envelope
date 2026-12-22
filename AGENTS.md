@@ -7,8 +7,10 @@ Read the owner's rules first: `Blueangelman36/ai-skills` → `AGENTS.md`, then t
 
 An original Android flight simulator for high-performance jets (see README). It is
 inspired by 2009-era mobile flight simulators, but it is not a copy of any of them: keep
-every name, model, texture and UI original. Aircraft are described by class ("stealth
-fighter"), with public, approximate figures.
+the names, code, textures and UI original. Aircraft are described by class ("stealth
+fighter"), with public, approximate figures. Since 2026-12-22 the owner wants each 3D model
+as close as possible to the real aircraft of its class, so shapes and paint follow photos
+and three-view drawings; real names, insignia and unit markings stay out.
 
 ## Build and test
 
@@ -43,6 +45,12 @@ only pass/fail.
   terrain shader must divide 48,000 m (the list is in the comment above TERRAIN_FS). A
   size that doesn't makes the whole ground jump when the camera crosses a wrap boundary.
   Heights, lakes and mountains use the unwrapped `vWorld` instead.
+  **The random numbers must repeat too**, not only the pattern: field numbers are taken mod
+  120, and `tnoise(p / size)` reads a 240-patch table, so 240 x size must divide 48,000
+  (`SceneryTest` checks it). Until 2026-12-22 they didn't, and every field changed colour at
+  a wrap boundary. Noise in patches over 25 m uses `land` (unwrapped).
+- **Ground noise is a texture** (`Meshes.noiseTable`, `uNoise`). Working it out in the shader
+  instead cost 4 to 6 ms a frame on a laptop's graphics chip.
 - **Terrain grids are snapped to twice their own spacing** and drawn finest first. The
   stencil's low 7 bits hold 127 - level, so a coarser grid only draws where no finer one
   did; bit 0x80 stops the shadow darkening a pixel twice. Unsnapped grids make hills swim.
@@ -52,8 +60,8 @@ only pass/fail.
   naming and form, and no `$` inside.
 - **The lit shader's fourth colour channel is gloss** (0 matt to 1 glass); below zero
   marks a light (drawn unlit at full brightness). For the flame (`uUnlit`) it is opacity.
-  Gloss 0.25-0.35 means aircraft skin: with `uDetail` on, it gets panel lines and
-  camouflage. Gloss above 0.95 is glass (see-through face-on).
+  Gloss 0.25-0.35 means aircraft skin (0.27 body, 0.32 wing): with `uDetail` on, it gets
+  panel lines and wear, set per aircraft by `SkinStyle` (`uSkin`, `uTwoGreys`). Gloss above 0.95 is glass (see-through face-on).
 - **Aircraft parts turn about hinges** (`Part.pivot`, `Part.axis`): a positive angle about
   a +y hinge moves a trailing edge down; hinge axes are turned to point right (+y), or up
   for the fins, so one angle moves both sides alike. `SceneRenderer.partAngle` has the
@@ -104,6 +112,15 @@ only pass/fail.
   wheels. The fuselage around the cockpit is a separate `NOSE` part, hidden in the cockpit
   view, because the camera is inside it. Look at the **model-previews** artifact of a CI run
   after changing a model (`gh run download <id> -n model-previews`).
+- **Moving `cockpit`, `nozzles` or `wingtip` in `AircraftSpec` moves the eye, the flames and
+  the trails**, so change them with the model. Gear contact points also change how it lands.
+- **Models are built from `ModelKit`** (hull sections, wings, intakes, gear, cockpit):
+  `ModelFighter`, `ModelBombers`, `ModelHighSpeed`. Gear bays are painted by `gearBay`, a gear
+  part, so they only show with the gear down; doors sit 5 cm inside the skin when shut, or
+  slivers show outside the hull.
+- **The light comes from `TimeOfDay` / `Daylight`**, picked up every frame. Midday must light
+  level ground at about 1 (`SceneryTest`), or every ground colour shifts. Its constant names
+  are saved in settings (`timeOfDay`): never rename one.
 - **Swing-wing parts turn about `Part.swingPivot`** (about +z by side x sweep) before their
   own hinge; gear legs and doors turn by `Part.travel` when retracted.
 - **The aircraft choice is saved as the spec id** (`Settings.aircraft`: asf, swb, fwb, m3r,

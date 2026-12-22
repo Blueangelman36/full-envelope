@@ -46,13 +46,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
     companion object {
         const val FOV_Y_DEG = 50f
         private const val PATTERN_PERIOD = 48000.0   // multiple of every ground pattern size
-        /** Towards the sun, GL axes: high in the south-west, so a jet taking off north is lit from behind. */
-        private val SUN = floatArrayOf(-0.42f, 0.72f, 0.55f).let { v ->
-            val l = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
-            floatArrayOf(v[0] / l, v[1] / l, v[2] / l)
-        }
         private const val TRAIL_FLOATS = 120000
-        private const val FOG_DENSITY = 3.5e-5f
         private const val EARTH_RADIUS = 6371000.0
 
         // Terrain grids: each a square of 2N cells a side, spacing doubling from level to level.
@@ -119,7 +113,12 @@ class SceneRenderer : GLSurfaceView.Renderer {
     private val horizon = FloatArray(3)
     private val zenith = FloatArray(3)
     private val sunGlow = FloatArray(3)
-    private val ground = floatArrayOf(0.20f, 0.26f, 0.15f)
+    private val horizonSun = FloatArray(3)
+    /** The light at the time of day chosen in Settings, picked up at the start of each frame. */
+    private var light = TimeOfDay.MIDDAY.light
+    private var cloudMap = 0
+    private var noiseMap = 0
+    private lateinit var cloudShade: FloatArray
     private var dip = 0f
     private var camY = 0f
 
@@ -142,7 +141,11 @@ class SceneRenderer : GLSurfaceView.Renderer {
         val scenery = Meshes.scenery()
         sceneryMesh = Gl.Mesh(scenery, lit)
         sceneryRadius = (scenery.indices step 10).maxOf { (Vec3(scenery[it].toDouble(), scenery[it + 1].toDouble(), scenery[it + 2].toDouble()) - SCENERY_CENTRE).length() }
-        cloudMesh = Gl.Mesh(Meshes.cloudTile(), intArrayOf(3, 2, 2))
+        val clouds = Meshes.cloudTile()
+        cloudMesh = Gl.Mesh(clouds, intArrayOf(3, 2, 2))
+        cloudShade = Meshes.cloudShadows(clouds)
+        noiseMap = Gl.repeatingMap(Meshes.noiseTable(), Meshes.NOISE_N, rgba = true)
+        cloudMap = Gl.repeatingMap(cloudShade, Meshes.CLOUD_MAP_N)
         trailMesh = Gl.DynamicMesh(TRAIL_FLOATS, intArrayOf(3, 2))
         models.clear()   // a new GL context: the old meshes are gone
         locations.clear()
@@ -281,31 +284,51 @@ class SceneRenderer : GLSurfaceView.Renderer {
         val h = altitude / 1000.0
         val t1 = (h / 15.0).coerceIn(0.0, 1.0)
         val t2 = ((h - 15.0) / 20.0).coerceIn(0.0, 1.0)
-        fun mix3(out: FloatArray, a: DoubleArray, b: DoubleArray, c: DoubleArray) {
+        fun mix3(out: FloatArray, a: FloatArray, b: DoubleArray, c: DoubleArray) {
             for (i in 0..2) {
-                val ab = a[i] + (b[i] - a[i]) * t1
-                out[i] = (ab + (c[i] - ab) * t2).toFloat()
+                val ab = a[i] + (b[i] * light.high - a[i]) * t1
+                out[i] = (ab + (c[i] * light.high - ab) * t2).toFloat()
             }
         }
-        mix3(zenith, doubleArrayOf(0.20, 0.40, 0.78), doubleArrayOf(0.07, 0.15, 0.42), doubleArrayOf(0.01, 0.02, 0.08))
-        mix3(horizon, doubleArrayOf(0.70, 0.79, 0.90), doubleArrayOf(0.58, 0.69, 0.86), doubleArrayOf(0.40, 0.54, 0.80))
-        for (i in 0..2) sunGlow[i] = (doubleArrayOf(0.42, 0.33, 0.18)[i] * (1 - 0.5 * t1)).toFloat()
+        mix3(zenith, light.zenith, doubleArrayOf(0.07, 0.15, 0.42), doubleArrayOf(0.01, 0.02, 0.08))
+        mix3(horizon, light.horizon, doubleArrayOf(0.58, 0.69, 0.86), doubleArrayOf(0.40, 0.54, 0.80))
+        // The band towards the sun keeps its colour further up.
+        for (i in 0..2) horizonSun[i] = (light.horizonSun[i] + (horizon[i] - light.horizonSun[i]) * 0.7 * t1).toFloat()
+        for (i in 0..2) sunGlow[i] = (light.glow[i] * (1 - 0.5 * t1)).toFloat()
         // How far the horizon sits below level, from the Earth's curvature.
         dip = sin(sqrt(2 * max(altitude, 0.0) / EARTH_RADIUS)).toFloat()
         camY = altitude.toFloat()
     }
 
     private fun atmosphere(program: Int) {
-        GLES30.glUniform3fv(loc(program, "uSunDir"), 1, SUN, 0)
+        GLES30.glUniform3fv(loc(program, "uSunDir"), 1, light.sun, 0)
         GLES30.glUniform3fv(loc(program, "uHorizon"), 1, horizon, 0)
         GLES30.glUniform3fv(loc(program, "uZenith"), 1, zenith, 0)
         GLES30.glUniform3fv(loc(program, "uSunGlow"), 1, sunGlow, 0)
         GLES30.glUniform1f(loc(program, "uDip"), dip)
         GLES30.glUniform1f(loc(program, "uCamY"), camY)
-        GLES30.glUniform1f(loc(program, "uFogDensity"), FOG_DENSITY)
+        GLES30.glUniform1f(loc(program, "uFogDensity"), light.haze)
+        GLES30.glUniform3fv(loc(program, "uHorizonSun"), 1, horizonSun, 0)
+        GLES30.glUniform3fv(loc(program, "uSunCol"), 1, light.sunColour, 0)
+        GLES30.glUniform3fv(loc(program, "uSkyLight"), 1, light.skyLight, 0)
+    }
+
+    /** How much of the sun reaches [pos] past the clouds: the same map and sum as CLOUD_SHADE_GLSL. */
+    private fun sunThroughClouds(pos: Vec3): Double {
+        val height = -pos.z
+        val up = max(2100.0 - height, 0.0) / max(light.sun[1].toDouble(), 0.12)
+        val m = Meshes.CLOUD_TILE_M / Meshes.CLOUD_MAP_N
+        val n = (pos.x - light.sun[2] * up) / m - 0.5
+        val e = (pos.y + light.sun[0] * up) / m - 0.5
+        val fn = n - floor(n)
+        val fe = e - floor(e)
+        fun at(i: Int, j: Int) = cloudShade[Math.floorMod(floor(n).toInt() + i, Meshes.CLOUD_MAP_N) * Meshes.CLOUD_MAP_N + Math.floorMod(floor(e).toInt() + j, Meshes.CLOUD_MAP_N)].toDouble()
+        val shade = (at(0, 0) * (1 - fe) + at(0, 1) * fe) * (1 - fn) + (at(1, 0) * (1 - fe) + at(1, 1) * fe) * fn
+        return 1.0 - 0.8 * shade * (1.0 - smoothstep(1500.0, 2100.0, height))
     }
 
     private fun draw(t: Telemetry, dt: Double) {
+        light = FlightSession.settings.timeOfDay.light
         val cameraView = FlightSession.view
         val cam = camera(t, dt)
         val spec = FlightSession.sim.spec
@@ -352,6 +375,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
         GLES30.glPolygonOffset(-2f, -8f)
         GLES30.glUseProgram(flatProgram)
         atmosphere(flatProgram)
+        GLES30.glUniform1i(loc(flatProgram, "uClouds"), 0)
         worldModel(Vec3.ZERO - eye, Quat.IDENTITY)
         setMatrices(flatProgram)
         airfieldMesh.draw()
@@ -359,7 +383,9 @@ class SceneRenderer : GLSurfaceView.Renderer {
         // 4. The aircraft's shadow on the ground below it.
         val rel = t.position - eye
         val agl = t.heightAboveGroundM
-        if (agl < 300 && !t.crashed) {
+        val sunOnJet = sunThroughClouds(t.position)
+        // With the sun on the horizon there is no shadow worth drawing: it would reach for miles.
+        if (agl < 300 && !t.crashed && light.sun[1] > 0.08) {
             GLES30.glEnable(GLES30.GL_BLEND)
             GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
             if (stencil) {
@@ -370,9 +396,9 @@ class SceneRenderer : GLSurfaceView.Renderer {
             }
             GLES30.glUseProgram(shadowProgram)
             GLES30.glUniformMatrix4fv(loc(shadowProgram, "uViewProj"), 1, false, viewProj, 0)
-            GLES30.glUniform3fv(loc(shadowProgram, "uSunDir"), 1, SUN, 0)
+            GLES30.glUniform3fv(loc(shadowProgram, "uSunDir"), 1, light.sun, 0)
             GLES30.glUniform1f(loc(shadowProgram, "uPlaneY"), (t.groundHeightM - altitude).toFloat())
-            GLES30.glUniform1f(loc(shadowProgram, "uAlpha"), (0.5 * (1 - agl / 300)).toFloat())
+            GLES30.glUniform1f(loc(shadowProgram, "uAlpha"), (0.5 * (1 - agl / 300) * (sunOnJet * 1.25 - 0.25).coerceIn(0.0, 1.0)).toFloat())
             drawParts(shadowProgram, t, rel) { it != PartKind.STROBES && it != PartKind.NOZZLE_GLOW && it != PartKind.COCKPIT }
             GLES30.glDisable(GLES30.GL_STENCIL_TEST)
             GLES30.glDisable(GLES30.GL_BLEND)
@@ -383,7 +409,9 @@ class SceneRenderer : GLSurfaceView.Renderer {
         GLES30.glDepthMask(true)
         GLES30.glUseProgram(litProgram)
         atmosphere(litProgram)
-        GLES30.glUniform3fv(loc(litProgram, "uGround"), 1, ground, 0)
+        // Light coming back up off sunlit fields.
+        val g = light.onLevelGround()
+        GLES30.glUniform3f(loc(litProgram, "uGround"), 0.20f * g[0], 0.23f * g[1], 0.14f * g[2])
         GLES30.glUniform1i(loc(litProgram, "uUnlit"), 0)
         GLES30.glUniform1i(loc(litProgram, "uDetail"), 0)
         GLES30.glUniform1f(loc(litProgram, "uAlpha"), 1f)
@@ -398,6 +426,12 @@ class SceneRenderer : GLSurfaceView.Renderer {
         val inCockpit = cameraView == CameraView.COCKPIT
         val strobeOn = (t.timeS % 1.3).let { it < 0.06 || (it > 0.16 && it < 0.22) } && !t.crashed
         GLES30.glUniform1i(loc(litProgram, "uDetail"), 1)
+        val skin = model3d.skin
+        GLES30.glUniform4f(loc(litProgram, "uSkin"), skin.panelM, skin.sweep, skin.gloss, skin.wear)
+        GLES30.glUniform1f(loc(litProgram, "uTwoGreys"), if (skin.twoGreys) 1f else 0f)
+        // The aircraft dims as it flies under a cloud.
+        val s = sunOnJet.toFloat()
+        GLES30.glUniform3f(loc(litProgram, "uSunCol"), light.sunColour[0] * s, light.sunColour[1] * s, light.sunColour[2] * s)
         drawParts(litProgram, t, rel) { k ->
             when (k) {
                 PartKind.CANOPY, PartKind.NOZZLE_GLOW -> false
@@ -419,7 +453,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
         GLES30.glUniformMatrix4fv(loc(cloudProgram, "uView"), 1, false, view, 0)
         GLES30.glUniformMatrix4fv(loc(cloudProgram, "uProj"), 1, false, proj, 0)
         val sunView = FloatArray(4)
-        Matrix.multiplyMV(sunView, 0, view, 0, floatArrayOf(SUN[0], SUN[1], SUN[2], 0f), 0)
+        Matrix.multiplyMV(sunView, 0, view, 0, floatArrayOf(light.sun[0], light.sun[1], light.sun[2], 0f), 0)
         GLES30.glUniform3f(loc(cloudProgram, "uSunView"), sunView[0], sunView[1], sunView[2])
         val tile = Meshes.CLOUD_TILE_M
         val tx = floor(eye.x / tile)
@@ -462,7 +496,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
             val length = ((2.0 + 5.0 * t.afterburner) * flicker * model3d.flameLength * (0.6 + 0.4 * spread)).toFloat()
             val width = (model3d.flameWidth * spread).toFloat()
             if (!inCockpit) for (n in spec.nozzles) {
-                worldModel(rel + t.attitude.rotate(n + Vec3(-model3d.flameOffset, 0.0, 0.0)), t.attitude, length, width)
+                worldModel(rel + t.attitude.rotate(n), t.attitude, length, width)
                 setMatrices(litProgram)
                 flameMesh.draw()
             }
@@ -487,6 +521,12 @@ class SceneRenderer : GLSurfaceView.Renderer {
 
         GLES30.glUseProgram(terrainProgram)
         atmosphere(terrainProgram)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, noiseMap)
+        GLES30.glUniform1i(loc(terrainProgram, "uNoise"), 1)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, cloudMap)
+        GLES30.glUniform1i(loc(terrainProgram, "uClouds"), 0)
         GLES30.glUniformMatrix4fv(loc(terrainProgram, "uViewProj"), 1, false, viewProj, 0)
         if (stencil) {
             GLES30.glEnable(GLES30.GL_STENCIL_TEST)

@@ -1,12 +1,14 @@
 package jetsim.render
 
-import jetsim.physics.AircraftSpec
 import jetsim.physics.FlightSim
 import jetsim.physics.Terrain
 import jetsim.physics.Vec3
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
@@ -44,19 +46,20 @@ class MeshBuilder {
 
     /** A smooth-shaded quad: each corner has its own normal. */
     fun quadN(a: Vec3, na: Vec3, b: Vec3, nb: Vec3, c: Vec3, nc: Vec3, d: Vec3, nd: Vec3, color: FloatArray) {
-        triN(a, na, b, nb, c, nc, color)
-        triN(a, na, c, nc, d, nd, color)
+        triN(a, na, b, nb, c, nc, color, color, color)
+        triN(a, na, c, nc, d, nd, color, color, color)
     }
 
     /**
      * A smooth-shaded triangle, wound to agree with its normals. The lit shader turns the
      * normal round on a back face, so a mirrored panel wound the other way was lit from
-     * underneath: the right half of every aircraft was dark until 2026-12-22.
+     * underneath: the right half of every aircraft was dark until 2026-12-22. Each corner
+     * has its own colour.
      */
-    private fun triN(a: Vec3, na: Vec3, b: Vec3, nb: Vec3, c: Vec3, nc: Vec3, color: FloatArray) {
+    fun triN(a: Vec3, na: Vec3, b: Vec3, nb: Vec3, c: Vec3, nc: Vec3, ca: FloatArray, cb: FloatArray, cc: FloatArray) {
         val backwards = (((b - a) cross (c - a)) dot (na + nb + nc)) < 0
-        vertex(a, na, color)
-        if (backwards) { vertex(c, nc, color); vertex(b, nb, color) } else { vertex(b, nb, color); vertex(c, nc, color) }
+        vertex(a, na, ca)
+        if (backwards) { vertex(c, nc, cc); vertex(b, nb, cb) } else { vertex(b, nb, cb); vertex(c, nc, cc) }
     }
 
     /** A round disc facing back along -x, shading from [middle] to [rim]. */
@@ -119,54 +122,6 @@ class MeshBuilder {
         }
     }
 
-    /**
-     * A thin lifting surface patch: base points [f] (u spanwise, v chordwise, 0..1),
-     * thickened along [up] by [thick] (half thickness), with smooth normals, and closed
-     * around its four edges. Used for wings, flaps, fins and tailplanes.
-     */
-    fun panel(
-        f: (Double, Double) -> Vec3,
-        thick: (Double, Double) -> Double,
-        up: Vec3,
-        u0: Double, u1: Double, v0: Double, v1: Double,
-        color: FloatArray,
-        nu: Int = 6, nv: Int = 6,
-    ) {
-        fun top(u: Double, v: Double) = f(u, v) + up * thick(u, v)
-        fun bot(u: Double, v: Double) = f(u, v) - up * (thick(u, v) * 0.75)
-        fun normal(s: (Double, Double) -> Vec3, u: Double, v: Double, outward: Vec3): Vec3 {
-            val e = 1e-3
-            val du = s(u + e, v) - s(u - e, v)
-            val dv = s(u, (v + e).coerceAtMost(1.0)) - s(u, (v - e).coerceAtLeast(0.0))
-            var n = (du cross dv).normalized()
-            if (!n.isFinite() || n.length() < 0.5) n = outward
-            return if ((n dot outward) < 0) n * -1.0 else n
-        }
-        val upN = up.normalized()
-        val down = upN * -1.0
-        for (i in 0 until nu) for (j in 0 until nv) {
-            val ua = u0 + (u1 - u0) * i / nu; val ub = u0 + (u1 - u0) * (i + 1) / nu
-            val va = v0 + (v1 - v0) * j / nv; val vb = v0 + (v1 - v0) * (j + 1) / nv
-            quadN(
-                top(ua, va), normal(::top, ua, va, upN), top(ub, va), normal(::top, ub, va, upN),
-                top(ub, vb), normal(::top, ub, vb, upN), top(ua, vb), normal(::top, ua, vb, upN), color,
-            )
-            quadN(
-                bot(ua, va), normal(::bot, ua, va, down), bot(ua, vb), normal(::bot, ua, vb, down),
-                bot(ub, vb), normal(::bot, ub, vb, down), bot(ub, va), normal(::bot, ub, va, down), color,
-            )
-        }
-        // Close the edges.
-        for (i in 0 until nu) {
-            val ua = u0 + (u1 - u0) * i / nu; val ub = u0 + (u1 - u0) * (i + 1) / nu
-            for (v in listOf(v0, v1)) quad(top(ua, v), top(ub, v), bot(ub, v), bot(ua, v), color)
-        }
-        for (j in 0 until nv) {
-            val va = v0 + (v1 - v0) * j / nv; val vb = v0 + (v1 - v0) * (j + 1) / nv
-            for (u in listOf(u0, u1)) quad(top(u, va), top(u, vb), bot(u, vb), bot(u, va), color)
-        }
-    }
-
     fun build(): FloatArray = data.copyOf(size)
 }
 
@@ -205,384 +160,6 @@ class Part(
 )
 
 object Meshes {
-    private val skin = rgb(0.50f, 0.53f, 0.56f, 0.30f)       // gloss 0.30: gets panel lines
-    private val skinDark = rgb(0.44f, 0.47f, 0.50f, 0.30f)
-    private val edge = rgb(0.36f, 0.38f, 0.41f, 0.20f)       // radar-absorbent edges
-    private val canopyGlass = rgb(0.62f, 0.48f, 0.16f, 1.0f)
-    private val intake = rgb(0.05f, 0.05f, 0.06f, 0.05f)
-    private val metal = rgb(0.30f, 0.29f, 0.29f, 0.55f)
-    private val hot = rgb(0.20f, 0.17f, 0.16f, 0.40f)
-    private val tyre = rgb(0.06f, 0.06f, 0.06f, 0.05f)
-    private val hub = rgb(0.62f, 0.63f, 0.64f, 0.45f)
-    private val strut = rgb(0.75f, 0.76f, 0.78f, 0.60f)
-    private val chrome = rgb(0.85f, 0.86f, 0.88f, 0.85f)
-    private val bay = rgb(0.16f, 0.17f, 0.17f, 0.05f)
-    private val white = rgb(0.92f, 0.92f, 0.90f, -1f)
-
-    /** Where each all-moving tailplane pivots (body frame); the renderer rotates them about y. */
-    fun stabPivot(side: Double) = Vec3(-8.3, side * 1.7, 0.15)
-
-    // Fuselage: x, half width at the chine, height of the spine above the datum, depth of the belly below.
-    private val stations = listOf(
-        doubleArrayOf(9.0, 0.24, 0.19, 0.16),
-        doubleArrayOf(8.0, 0.48, 0.37, 0.30),
-        doubleArrayOf(7.0, 0.70, 0.54, 0.42),
-        doubleArrayOf(6.0, 0.90, 0.67, 0.52),
-        doubleArrayOf(5.0, 1.10, 0.75, 0.60),
-        doubleArrayOf(4.0, 1.30, 0.79, 0.66),
-        doubleArrayOf(3.3, 1.92, 0.79, 0.72),   // intake lips
-        doubleArrayOf(2.0, 2.00, 0.78, 0.80),
-        doubleArrayOf(0.5, 2.10, 0.76, 0.84),
-        doubleArrayOf(-1.5, 2.18, 0.74, 0.84),
-        doubleArrayOf(-3.5, 2.18, 0.72, 0.82),
-        doubleArrayOf(-5.5, 2.05, 0.68, 0.74),
-        doubleArrayOf(-7.0, 1.85, 0.60, 0.64),
-        doubleArrayOf(-8.5, 1.60, 0.52, 0.54),
-        doubleArrayOf(-9.6, 1.45, 0.44, 0.46),
-    )
-
-    /** The fuselage station values at [x], interpolated. */
-    private fun stationAt(x: Double): DoubleArray {
-        val s = stations
-        if (x >= s.first()[0]) return s.first()
-        if (x <= s.last()[0]) return s.last()
-        for (i in 0 until s.size - 1) {
-            val a = s[i]; val b = s[i + 1]
-            if (x <= a[0] && x >= b[0]) {
-                val t = (a[0] - x) / (a[0] - b[0])
-                return DoubleArray(4) { k -> a[k] + (b[k] - a[k]) * t }
-            }
-        }
-        return s.last()
-    }
-
-    /** Height of the belly (z, down positive) at [x], [y]: flat in the middle, sloping up to the side. */
-    private fun bellyZ(x: Double, y: Double): Double {
-        val s = stationAt(x)
-        val t = (abs(y) / (0.80 * s[1])).coerceIn(0.0, 1.0)
-        return s[3] + (0.68 * s[3] - s[3]) * t
-    }
-
-    /** The cross-section at a station, right side first, and which points are sharp edges. */
-    private fun section(s: DoubleArray): List<Vec3> {
-        val x = s[0]; val hw = s[1]; val top = s[2]; val bot = s[3]
-        return listOf(
-            Vec3(x, 0.0, -top),
-            Vec3(x, 0.5 * hw, -0.92 * top),
-            Vec3(x, 0.86 * hw, -0.52 * top),
-            Vec3(x, hw, 0.05),
-            Vec3(x, 0.80 * hw, 0.68 * bot),
-            Vec3(x, 0.0, bot),
-            Vec3(x, -0.80 * hw, 0.68 * bot),
-            Vec3(x, -hw, 0.05),
-            Vec3(x, -0.86 * hw, -0.52 * top),
-            Vec3(x, -0.5 * hw, -0.92 * top),
-        )
-    }
-    private val crease = booleanArrayOf(false, false, false, true, true, false, true, true, false, false)
-
-    /**
-     * Lofts rings of points into a smooth skin: normals are averaged across neighbouring
-     * faces except at [creases], which stay sharp (the chines).
-     */
-    private fun loft(m: MeshBuilder, rings: List<List<Vec3>>, creases: BooleanArray, color: (Int, Int) -> FloatArray) {
-        val nr = rings.size
-        val np = rings[0].size
-        val fn = Array(nr - 1) { r ->
-            Array(np) { i ->
-                val a = rings[r][i]; val b = rings[r][(i + 1) % np]; val c = rings[r + 1][i]
-                var n = ((c - a) cross (b - a)).normalized()
-                if (!n.isFinite() || n.length() < 0.5) n = Vec3.Z
-                val centre = Vec3((a.x + c.x) / 2, 0.0, 0.0)
-                val mid = (a + b + c) / 3.0
-                if ((n dot (mid - centre)) < 0) n = n * -1.0
-                n
-            }
-        }
-        fun vn(r: Int, i: Int, face: Int): Vec3 {
-            var sum = Vec3.ZERO
-            for (rr in listOf(r - 1, r)) {
-                if (rr < 0 || rr >= nr - 1) continue
-                if (creases[i]) sum += fn[rr][face]
-                else { sum += fn[rr][(i - 1 + np) % np]; sum += fn[rr][i] }
-            }
-            return sum.normalized()
-        }
-        for (r in 0 until nr - 1) for (i in 0 until np) {
-            val j = (i + 1) % np
-            m.quadN(
-                rings[r][i], vn(r, i, i), rings[r][j], vn(r, j, i),
-                rings[r + 1][j], vn(r + 1, j, i), rings[r + 1][i], vn(r + 1, i, i),
-                color(r, i),
-            )
-        }
-    }
-
-    // ---- Wings, fins and tailplanes as functions of (u spanwise, v chordwise) -------------
-
-    internal fun airfoil(v: Double) = 2.6 * sqrt(v.coerceIn(0.0, 1.0)) * (1 - v.coerceIn(0.0, 1.0))
-
-    internal fun lerp(a: Vec3, b: Vec3, t: Double) = a + (b - a) * t
-
-    internal class Planform(val rootLe: Vec3, val rootTe: Vec3, val tipLe: Vec3, val tipTe: Vec3, val tRoot: Double, val tTip: Double, val up: Vec3) {
-        fun at(u: Double, v: Double) = lerp(lerp(rootLe, tipLe, u), lerp(rootTe, tipTe, u), v)
-        fun thick(u: Double, v: Double) = (tRoot + (tTip - tRoot) * u) / 2 * airfoil(v)
-        /**
-         * A hinge along constant v, from u0 to u1. Its axis is turned to point right (+y), or
-         * up (-z) for a fin, so one angle moves both sides' surfaces the same way.
-         */
-        fun hinge(u0: Double, u1: Double, v: Double, upward: Boolean = false): Pair<Vec3, Vec3> {
-            val a = at(u0, v); val b = at(u1, v)
-            var axis = (b - a).normalized()
-            if (if (upward) axis.z > 0 else axis.y < 0) axis = axis * -1.0
-            return Pair(a, axis)
-        }
-    }
-
-    private fun wing(side: Double) = Planform(
-        Vec3(2.6, side * 1.95, 0.05), Vec3(-6.6, side * 2.15, 0.05),
-        Vec3(-2.9, side * 6.8, 0.12), Vec3(-5.2, side * 6.8, 0.12),
-        0.42, 0.10, Vec3(0.0, 0.0, -1.0),
-    )
-
-    private val finCant = Math.toRadians(27.0)
-    private fun fin(side: Double): Planform {
-        val cant = Vec3(0.0, side * sin(finCant), -cos(finCant))
-        val outward = Vec3(0.0, side * cos(finCant), side * sin(finCant))
-        val root = Vec3(0.0, side * 1.55, -0.5)
-        return Planform(
-            root + Vec3(-4.9, 0.0, 0.0), root + Vec3(-8.9, 0.0, 0.0),
-            root + Vec3(-7.6, 0.0, 0.0) + cant * 3.1, root + Vec3(-9.4, 0.0, 0.0) + cant * 3.1,
-            0.28, 0.08, outward,
-        )
-    }
-
-    private fun stabPlan(side: Double) = Planform(
-        Vec3(-6.9, side * 1.7, 0.15), Vec3(-9.8, side * 1.7, 0.15),
-        Vec3(-8.9, side * 4.4, 0.15), Vec3(-10.1, side * 4.4, 0.15),
-        0.24, 0.06, Vec3(0.0, 0.0, -1.0),
-    )
-
-    internal fun MeshBuilder.panelOf(p: Planform, u0: Double, u1: Double, v0: Double, v1: Double, color: FloatArray, nu: Int = 6, nv: Int = 5) =
-        panel(p::at, p::thick, p.up, u0, u1, v0, v1, color, nu, nv)
-
-    /** Wing control surfaces: where they are on the planform (u0, u1, v0, v1). */
-    private const val LEF_V = 0.11
-    private const val TE_V = 0.80
-    private const val FLAPERON_U0 = 0.04
-    private const val FLAPERON_U1 = 0.50
-    private const val AILERON_U1 = 0.92
-    private const val RUDDER_U0 = 0.08
-    private const val RUDDER_U1 = 0.78
-    private const val RUDDER_V = 0.72
-
-    /**
-     * An original twin-tail stealth fighter in the body frame (x forward, y right, z down),
-     * as separate parts so flaps, rudders, tailplanes, speed brake, gear and doors can move.
-     * Fuselage smooth-shaded with sharp chines; caret intakes; thin, airfoil-section wings.
-     */
-    fun fighterParts(spec: AircraftSpec): List<Part> {
-        val parts = mutableListOf<Part>()
-        val body = MeshBuilder()
-
-        // Fuselage
-        val rings = stations.map(::section)
-        val rnd = Random(22)
-        val tones = Array(rings.size) { FloatArray(10) { 0.98f + rnd.nextFloat() * 0.04f } }
-        loft(body, rings, crease) { r, i ->
-            // The forward-facing step where the fuselage widens is the intake mouth.
-            val mouth = r == 5 && (i == 2 || i == 3 || i == 6 || i == 7)
-            if (mouth) intake else skin.shade(tones[r][i])
-        }
-        val tip = Vec3(9.8, 0.0, 0.03)
-        val first = rings.first()
-        for (i in first.indices) body.tri(tip, first[(i + 1) % first.size], first[i], edge)
-        val last = rings.last()
-        val tail = Vec3(-9.6, 0.0, 0.0)
-        for (i in last.indices) body.tri(tail, last[i], last[(i + 1) % last.size], metal)
-
-        // Intake ducts: dark inside the mouths.
-        for (side in listOf(-1.0, 1.0)) {
-            body.quad(
-                Vec3(3.25, side * 1.32, -0.40), Vec3(3.25, side * 1.86, -0.38),
-                Vec3(3.25, side * 1.84, 0.46), Vec3(3.25, side * 1.30, 0.45), intake,
-            )
-            // Nozzles: two flat, rectangular two-dimensional nozzles.
-            val c = Vec3(-9.75, side * 0.74, 0.0)
-            body.box(c, Vec3(0.55, 0.50, 0.36), hot)
-            body.box(c + Vec3(-0.56, 0.0, 0.0), Vec3(0.02, 0.40, 0.27), intake)
-            body.box(c + Vec3(0.0, 0.0, -0.37), Vec3(0.5, 0.48, 0.015), metal)
-            body.box(c + Vec3(0.0, 0.0, 0.37), Vec3(0.5, 0.48, 0.015), metal)
-        }
-
-        // Wings, with the control surfaces cut out of them.
-        for (side in listOf(-1.0, 1.0)) {
-            val w = wing(side)
-            body.panelOf(w, 0.0, 1.0, LEF_V, TE_V, skin, nu = 8, nv = 6)
-            body.panelOf(w, 0.0, FLAPERON_U0, 0.0, LEF_V, edge, nu = 1, nv = 2)
-            body.panelOf(w, 1 - FLAPERON_U0, 1.0, 0.0, LEF_V, edge, nu = 1, nv = 2)
-            body.panelOf(w, 0.0, FLAPERON_U0, TE_V, 1.0, skin, nu = 1, nv = 2)
-            body.panelOf(w, AILERON_U1, 1.0, TE_V, 1.0, skin, nu = 1, nv = 2)
-
-            val (lefPivot, lefAxis) = w.hinge(FLAPERON_U0, 1 - FLAPERON_U0, LEF_V)
-            parts += Part(PartKind.LEADING_EDGE_FLAP, MeshBuilder().apply { panelOf(w, FLAPERON_U0, 1 - FLAPERON_U0, 0.0, LEF_V, edge, nu = 8, nv = 2) }.build(), lefPivot, lefAxis, side)
-            val (fPivot, fAxis) = w.hinge(FLAPERON_U0, FLAPERON_U1, TE_V)
-            parts += Part(PartKind.FLAPERON, MeshBuilder().apply { panelOf(w, FLAPERON_U0, FLAPERON_U1, TE_V, 1.0, skinDark, nu = 4, nv = 3) }.build(), fPivot, fAxis, side)
-            val (aPivot, aAxis) = w.hinge(FLAPERON_U1, AILERON_U1, TE_V)
-            parts += Part(PartKind.AILERON, MeshBuilder().apply { panelOf(w, FLAPERON_U1, AILERON_U1, TE_V, 1.0, skinDark, nu = 4, nv = 3) }.build(), aPivot, aAxis, side)
-
-            // Fins with rudders
-            val f = fin(side)
-            body.panelOf(f, 0.0, 1.0, 0.0, RUDDER_V, skin, nu = 6, nv = 6)
-            body.panelOf(f, 0.0, RUDDER_U0, RUDDER_V, 1.0, skin, nu = 1, nv = 2)
-            body.panelOf(f, RUDDER_U1, 1.0, RUDDER_V, 1.0, skin, nu = 2, nv = 2)
-            val (rPivot, rAxis) = f.hinge(RUDDER_U0, RUDDER_U1, RUDDER_V, upward = true)
-            parts += Part(PartKind.RUDDER, MeshBuilder().apply { panelOf(f, RUDDER_U0, RUDDER_U1, RUDDER_V, 1.0, skinDark, nu = 4, nv = 3) }.build(), rPivot, rAxis, side)
-
-            // All-moving tailplanes
-            val st = stabPlan(side)
-            parts += Part(PartKind.STAB, MeshBuilder().apply { panelOf(st, 0.0, 1.0, 0.0, 1.0, skinDark, nu = 5, nv = 6) }.build(), stabPivot(side), Vec3.Y, side)
-
-            // Navigation lights: red on the left wingtip, green on the right.
-            val lightColor = if (side < 0) rgb(1.0f, 0.12f, 0.08f, -1f) else rgb(0.15f, 1.0f, 0.3f, -1f)
-            body.box(w.at(1.0, 0.45) + Vec3(0.0, side * 0.03, 0.0), Vec3(0.10, 0.03, 0.04), lightColor)
-        }
-        body.box(Vec3(-10.32, 0.0, -0.05), Vec3(0.03, 0.06, 0.06), white)
-
-        // Speed brake well (dark) under the dorsal panel.
-        body.quad(Vec3(-0.6, -0.45, -0.748), Vec3(-0.6, 0.45, -0.748), Vec3(-3.0, 0.45, -0.748), Vec3(-3.0, -0.45, -0.748), bay)
-
-        // Gear bays (dark), just under the belly; the doors cover them when shut.
-        fun bayQuad(x0: Double, x1: Double, y0: Double, y1: Double) {
-            fun p(x: Double, y: Double) = Vec3(x, y, bellyZ(x, y) + 0.012)
-            body.quad(p(x0, y0), p(x1, y0), p(x1, y1), p(x0, y1), bay)
-        }
-        bayQuad(6.4, 4.6, -0.30, 0.30)
-        for (side in listOf(-1.0, 1.0)) bayQuad(0.1, -2.5, side * 0.35, side * 1.75)
-        parts += Part(PartKind.BODY, body.build())
-
-        // Speed brake: a panel on the spine behind the cockpit, hinged at its front edge.
-        val sb = MeshBuilder()
-        sb.box(Vec3(-1.8, 0.0, -0.768), Vec3(1.2, 0.45, 0.018), skinDark)
-        sb.box(Vec3(-1.8, 0.0, -0.748), Vec3(1.1, 0.40, 0.004), bay)
-        parts += Part(PartKind.SPEED_BRAKE, sb.build(), Vec3(-0.6, 0.0, -0.768), Vec3.Y)
-
-        // Canopy: a bubble over the cockpit, gold-tinted glass.
-        val canopyStations = listOf(
-            doubleArrayOf(6.3, 0.06, 0.03),
-            doubleArrayOf(5.6, 0.40, 0.36),
-            doubleArrayOf(4.8, 0.55, 0.60),
-            doubleArrayOf(3.8, 0.60, 0.64),
-            doubleArrayOf(2.8, 0.56, 0.52),
-            doubleArrayOf(1.9, 0.42, 0.32),
-            doubleArrayOf(1.2, 0.05, 0.04),
-        )
-        val canopyRings = canopyStations.map { s ->
-            val base = -stationAt(s[0])[2] * 0.93
-            (0..8).map { k ->
-                val a = PI * k / 8
-                Vec3(s[0], s[1] * cos(a), base - s[2] * sin(a))
-            }
-        }
-        val canopy = MeshBuilder()
-        // The arc is open at the bottom, so stitch it as a strip, not a closed ring.
-        for (r in 0 until canopyRings.size - 1) for (k in 0 until 8) {
-            fun n(rr: Int, kk: Int): Vec3 {
-                val a = PI * kk / 8
-                val s = canopyStations[rr]
-                return Vec3(0.15, cos(a) / (s[1] + 0.05), -sin(a) / (s[2] + 0.05)).normalized()
-            }
-            canopy.quadN(
-                canopyRings[r][k], n(r, k), canopyRings[r][k + 1], n(r, k + 1),
-                canopyRings[r + 1][k + 1], n(r + 1, k + 1), canopyRings[r + 1][k], n(r + 1, k), canopyGlass,
-            )
-        }
-        parts += Part(PartKind.CANOPY, canopy.build())
-
-        // The pilot, seen through the canopy.
-        val pilot = MeshBuilder()
-        pilot.sphere(Vec3(4.42, 0.0, -1.13), 0.155, rgb(0.78f, 0.78f, 0.76f, 0.45f))
-        pilot.sphere(Vec3(4.50, 0.0, -1.11), 0.135, rgb(0.05f, 0.05f, 0.07f, 0.9f))
-        pilot.box(Vec3(4.32, 0.0, -0.86), Vec3(0.16, 0.24, 0.12), rgb(0.26f, 0.29f, 0.22f))
-        pilot.box(Vec3(4.12, 0.0, -1.02), Vec3(0.08, 0.18, 0.24), rgb(0.10f, 0.10f, 0.11f))
-        parts += Part(PartKind.PILOT, pilot.build())
-
-        // Cockpit interior, for the cockpit view: glare shield, panel, three displays.
-        val cockpit = MeshBuilder()
-        val panelCol = rgb(0.10f, 0.10f, 0.11f, 0.1f)
-        cockpit.box(Vec3(5.55, 0.0, -0.86), Vec3(0.25, 0.46, 0.02), panelCol)
-        cockpit.quad(Vec3(5.32, -0.46, -0.86), Vec3(5.32, 0.46, -0.86), Vec3(5.42, 0.46, -0.40), Vec3(5.42, -0.46, -0.40), panelCol)
-        for (y in listOf(-0.27, 0.0, 0.27)) {
-            val z = -0.66
-            cockpit.quad(
-                Vec3(5.335, y - 0.10, z - 0.09), Vec3(5.335, y + 0.10, z - 0.09),
-                Vec3(5.355, y + 0.10, z + 0.09), Vec3(5.355, y - 0.10, z + 0.09), rgb(0.03f, 0.16f, 0.09f, -1f),
-            )
-            cockpit.quad(
-                Vec3(5.33, y - 0.06, z - 0.03), Vec3(5.33, y + 0.06, z - 0.03),
-                Vec3(5.335, y + 0.06, z - 0.02), Vec3(5.335, y - 0.06, z - 0.02), rgb(0.35f, 0.95f, 0.5f, -1f),
-            )
-        }
-        for (side in listOf(-1.0, 1.0)) cockpit.box(Vec3(4.5, side * 0.45, -0.70), Vec3(0.8, 0.08, 0.06), panelCol)
-        parts += Part(PartKind.COCKPIT, cockpit.build())
-
-        // Landing gear: each leg swings on its pivot; its strut slides with compression.
-        for ((i, leg) in spec.gear.withIndex()) {
-            val m = MeshBuilder()
-            val p = leg.position
-            if (i == 0) {
-                val pivot = Vec3(p.x, 0.0, 0.55)
-                val r = 0.30
-                val axle = Vec3(p.x, 0.0, p.z - r)
-                m.cylinder(pivot, Vec3(p.x, 0.0, axle.z - 0.5), 0.075, strut)
-                m.cylinder(Vec3(p.x, 0.0, axle.z - 0.55), Vec3(p.x, 0.0, axle.z - 0.05), 0.05, chrome)
-                m.cylinder(Vec3(p.x + 0.05, 0.0, axle.z - 0.65), Vec3(p.x + 0.75, 0.0, 0.62), 0.035, strut)
-                m.cylinder(axle + Vec3(0.0, -0.11, 0.0), axle + Vec3(0.0, 0.11, 0.0), r, tyre, 14)
-                m.cylinder(axle + Vec3(0.0, -0.115, 0.0), axle + Vec3(0.0, 0.115, 0.0), 0.15, hub, 10)
-                m.box(Vec3(p.x + 0.12, 0.0, axle.z - 0.7), Vec3(0.03, 0.06, 0.04), white)
-                parts += Part(PartKind.NOSE_GEAR, m.build(), pivot, Vec3.Y, 0.0, i, travel = Math.toRadians(95.0))
-                // Two doors, hinged along the bay's sides.
-                for (side in listOf(-1.0, 1.0)) {
-                    val d = MeshBuilder()
-                    fun q(x: Double, y: Double) = Vec3(x, y, bellyZ(x, y) + 0.025)
-                    d.quad(q(6.4, side * 0.30), q(4.6, side * 0.30), q(4.6, side * 0.01), q(6.4, side * 0.01), skin)
-                    parts += Part(PartKind.NOSE_DOOR, d.build(), Vec3(5.5, side * 0.30, bellyZ(5.5, 0.3) + 0.025), Vec3.X, side, travel = -side * Math.toRadians(85.0))
-                }
-            } else {
-                val side = if (p.y < 0) -1.0 else 1.0
-                val pivot = Vec3(p.x, p.y, 0.62)
-                val r = 0.42
-                val axle = Vec3(p.x, p.y + side * 0.2, p.z - r)
-                m.cylinder(pivot, Vec3(p.x, p.y, axle.z - 0.35), 0.09, strut)
-                m.cylinder(Vec3(p.x, p.y, axle.z - 0.40), Vec3(p.x, p.y, axle.z), 0.065, chrome)
-                m.cylinder(Vec3(p.x, p.y, axle.z), axle + Vec3(0.0, side * 0.02, 0.0), 0.05, strut)
-                m.cylinder(Vec3(p.x, p.y, axle.z - 0.75), Vec3(p.x, p.y - side * 0.55, 0.68), 0.04, strut)
-                m.cylinder(axle + Vec3(0.0, -0.14, 0.0), axle + Vec3(0.0, 0.14, 0.0), r, tyre, 16)
-                m.cylinder(axle + Vec3(0.0, -0.145, 0.0), axle + Vec3(0.0, 0.145, 0.0), 0.22, hub, 10)
-                parts += Part(PartKind.MAIN_GEAR, m.build(), pivot, Vec3.X, side, i, travel = side * Math.toRadians(90.0))
-                val d = MeshBuilder()
-                fun q(x: Double, y: Double) = Vec3(x, y, bellyZ(x, y) + 0.025)
-                d.quad(q(0.1, side * 1.75), q(-2.5, side * 1.75), q(-2.5, side * 0.36), q(0.1, side * 0.36), skin)
-                parts += Part(PartKind.MAIN_DOOR, d.build(), Vec3(-1.2, side * 1.75, bellyZ(-1.2, 1.75) + 0.025), Vec3.X, side, travel = -side * Math.toRadians(85.0))
-            }
-        }
-
-        // Anti-collision strobes on the fin tips, drawn only while they flash.
-        val strobes = MeshBuilder()
-        for (side in listOf(-1.0, 1.0)) strobes.box(fin(side).at(1.0, 0.5) + Vec3(0.0, 0.0, -0.05), Vec3(0.08, 0.05, 0.05), white)
-        strobes.box(Vec3(-1.0, 0.0, 0.86), Vec3(0.08, 0.08, 0.04), rgb(1.0f, 0.2f, 0.1f, -1f))
-        parts += Part(PartKind.STROBES, strobes.build())
-
-        // Afterburner glow inside the nozzles (drawn additive, like the flame).
-        val glow = MeshBuilder()
-        for (side in listOf(-1.0, 1.0)) {
-            val c = Vec3(-10.29, side * 0.74, 0.0)
-            glow.quad(c + Vec3(0.0, -0.38, -0.25), c + Vec3(0.0, 0.38, -0.25), c + Vec3(0.0, 0.38, 0.25), c + Vec3(0.0, -0.38, 0.25), floatArrayOf(1.0f, 0.62f, 0.28f, 0.9f))
-        }
-        parts += Part(PartKind.NOZZLE_GLOW, glow.build())
-        return parts
-    }
-
     /**
      * The afterburner plume, one unit long, pointing back along -x: rings whose radius and
      * brightness pulse four times along its length (shock diamonds). The fourth colour
@@ -814,5 +391,33 @@ object Meshes {
             }
         }
         return out.toFloatArray()
+    }
+
+    /** Entries along a side of [noiseTable]. The ground's fine pattern sizes are 200 m / n because of it (see TERRAIN_FS). */
+    const val NOISE_N = 240
+
+    /** Random numbers for the ground's patterns: four to an entry, the same every run. */
+    fun noiseTable(): FloatArray = Random(1066).let { rnd -> FloatArray(NOISE_N * NOISE_N * 4) { rnd.nextFloat() } }
+
+    /** Texels along a side of [cloudShadows]; each covers 125 m. */
+    const val CLOUD_MAP_N = 256
+
+    /** How much sun each part of the [tile] from [cloudTile] stops, 0 to 1: rows run north, columns east. */
+    fun cloudShadows(tile: FloatArray): FloatArray {
+        val out = FloatArray(CLOUD_MAP_N * CLOUD_MAP_N)
+        val m = CLOUD_TILE_M / CLOUD_MAP_N
+        for (k in tile.indices step 42) {   // six vertices of seven floats a puff
+            val r = tile[k + 5] * 1.05
+            val n = tile[k] / m - 0.5
+            val e = tile[k + 1] / m - 0.5
+            val w = max(r / m, 1.0)   // at least a texel, or the smallest puffs would miss them all
+            for (i in floor(n - w).toInt()..ceil(n + w).toInt()) for (j in floor(e - w).toInt()..ceil(e + w).toInt()) {
+                val d2 = ((i - n) * (i - n) + (j - e) * (j - e)) / (w * w)
+                if (d2 >= 1) continue
+                val at = Math.floorMod(i, CLOUD_MAP_N) * CLOUD_MAP_N + Math.floorMod(j, CLOUD_MAP_N)
+                out[at] = 1 - (1 - out[at]) * (1 - 0.75 * (1 - d2)).toFloat()
+            }
+        }
+        return out
     }
 }

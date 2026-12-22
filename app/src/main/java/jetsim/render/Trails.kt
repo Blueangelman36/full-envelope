@@ -14,7 +14,8 @@ import kotlin.math.pow
  * Lives on the GL thread.
  */
 class Trails {
-    private class Point(val pos: Vec3, val time: Double, val connected: Boolean)
+    /** [soft]: 0 at either end of a trail, rising to 1 a few points in, so it doesn't end in a hard edge. */
+    private class Point(val pos: Vec3, val time: Double, val connected: Boolean, var soft: Double = 1.0)
 
     /** [fadeIn]: seconds a trail takes to appear, so a contrail forms behind the jet, not at the nozzle. */
     private class Emitter(val life: Double, val startWidth: Double, val endWidth: Double, val alpha: Double, val fadeIn: Double) {
@@ -22,6 +23,11 @@ class Trails {
         var wasOn = false
         /** Where the trail comes out right now; joins the last point dropped to the aircraft. */
         var head = Vec3.ZERO
+    }
+
+    private companion object {
+        /** Points over which a trail's ends fade: 0.3 s of flight. */
+        const val SOFT_POINTS = 6
     }
 
     private val contrails = List(4) { Emitter(life = 30.0, startWidth = 0.8, endWidth = 28.0, alpha = 0.55, fadeIn = 0.08) }
@@ -63,7 +69,15 @@ class Trails {
     private fun emit(e: Emitter, pos: Vec3, on: Boolean, time: Double, drop: Boolean) {
         e.head = pos
         if (!drop) return
-        if (on) e.points.addLast(Point(pos, time, e.wasOn))
+        if (on) {
+            val soft = if (e.wasOn) minOf(1.0, (e.points.lastOrNull()?.soft ?: 0.0) + 1.0 / SOFT_POINTS) else 0.0
+            e.points.addLast(Point(pos, time, e.wasOn, soft))
+        } else if (e.wasOn) {
+            for (k in 0 until minOf(SOFT_POINTS, e.points.size)) {
+                val p = e.points[e.points.size - 1 - k]
+                p.soft = minOf(p.soft, k.toDouble() / SOFT_POINTS)
+            }
+        }
         e.wasOn = on
     }
 
@@ -90,7 +104,7 @@ class Trails {
                 val r1 = gl(p.pos - eye)
                 val side = ((r1 - r0) cross r0).normalized()
                 fun width(pt: Point) = e.startWidth + (e.endWidth - e.startWidth) * ((now - pt.time) / e.life).coerceIn(0.0, 1.0).pow(0.6)
-                fun alpha(pt: Point) = (e.alpha * ((now - pt.time) / e.fadeIn).coerceIn(0.0, 1.0) * (1 - ((now - pt.time) / e.life).coerceIn(0.0, 1.0)).pow(1.5)).toFloat()
+                fun alpha(pt: Point) = (e.alpha * pt.soft * ((now - pt.time) / e.fadeIn).coerceIn(0.0, 1.0) * (1 - ((now - pt.time) / e.life).coerceIn(0.0, 1.0)).pow(1.5)).toFloat()
                 val w0 = width(a); val w1 = width(p)
                 val a0 = r0 + side * w0; val b0 = r0 - side * w0
                 val a1 = r1 + side * w1; val b1 = r1 - side * w1

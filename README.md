@@ -5,8 +5,9 @@
 A flight simulator for Android phones, about flying high-performance jets through their
 whole flight envelope: from a standstill on the runway to beyond Mach 2, and from the
 ground to the edge of space. You fly by tilting the phone. Built in the spirit of the
-2009-era mobile flight simulators: real physics on a phone, not an arcade game. All art,
-code and aircraft models here are original.
+2009-era mobile flight simulators: real physics on a phone, not an arcade game. All art and
+code here are original; the aircraft are modelled from scratch after the real ones of their
+class.
 
 **Status: Phase 2** (2026-12-06). Six aircraft, each with its own flight model and 3D
 model with moving parts: a stealth fighter, a swing-wing bomber, a flying-wing bomber, a
@@ -114,6 +115,7 @@ Tap a setting to change it; each is kept between launches.
 | Pitch | normal, inverted | Swaps nose up and nose down. |
 | Tilt sensitivity | low, normal, high | How far you tilt for full stick: 45°, 35° or 26° to roll, 32°, 25° or 19° to pitch. |
 | Graphics | High, Medium, Low | Medium and Low draw the 3D picture at 80% and 60% resolution (Low also draws fewer distant clouds). The HUD stays sharp. Try them if the picture stutters. |
+| Time of day | midday, evening, dusk, dawn | Where the sun is, and the colour of the light, sky and clouds. |
 | Units | knots and feet, km/h and metres | Speeds and heights on the HUD. Fuel is always kg. |
 | Frame rate | shown, hidden | Frames per second, top left. Useful when reporting how it runs. |
 | Update check at start | on, off | Whether the app asks GitHub for a newer version when it opens. |
@@ -139,20 +141,24 @@ Tap a setting to change it; each is kept between launches.
 - **Graphics** (`jetsim/render`): OpenGL ES 3. Everything is drawn relative to the camera
   in double precision, so nothing jitters far from the runway.
   - Terrain: 12 nested grids around the camera, each twice as coarse as the last, out to
-    500 km, with the Earth's curvature. Fields, crop rows, hedges, woods, roads, lakes that
-    reflect the sky, rock on steep slopes, snow on the peaks.
+    500 km, with the Earth's curvature. Uneven fields, crop rows, hedges with trees, woods,
+    roads, lakes that reflect the sky, rock on steep slopes, snow on the peaks, the shadows
+    of the clouds, and mown grass round the runway.
   - Sky and haze: haze thins with height, and the ground fades into exactly the sky's
     colour at the horizon. From high up the horizon drops and the sky darkens, to black
     with a thin blue band along the horizon at 70 km.
-  - The jet: smooth skin with sharp chines, panel lines and two-tone grey; reflections of
-    the sky; a see-through gold canopy with a pilot inside; flaperons, ailerons,
+  - Light (`Daylight.kt`): midday, evening, dusk or dawn, chosen in Settings.
+  - The aircraft: each shaped after photos and three-view drawings of the real one, 4,400
+    to 17,100 triangles; intakes with depth, framed windows, uneven panel lines, streaks and
+    soot; shaded by its own shape, worked out once when it loads; reflections of the sky.
+    The fighter has a see-through gold canopy with a pilot inside. Flaperons, ailerons,
     leading-edge flaps, rudders and tailplanes that move with the controls; a speed brake;
     gear that swings down out of bays with doors, struts that compress; navigation lights
     and strobes; a shadow on the ground in its own shape.
   - Lit, ragged cumulus; contrails above about 25,000 ft; wingtip vapour in hard pulls; an
     afterburner plume with shock diamonds, soft edges and glowing nozzles.
   - Nothing is loaded from image files: every pattern is computed, so the whole app is
-    about 0.13 MB. Cloud tiles and scenery outside the picture are skipped.
+    about 0.16 MB. Cloud tiles and scenery outside the picture are skipped.
   - CI compiles every shader before building, since a shader error would only show on the
     phone.
 - **Phone** (`jetsim/app`): the gravity sensor for tilt, a HUD and controls drawn on top,
@@ -175,7 +181,7 @@ Tap a setting to change it; each is kept between launches.
 | 1 | In-app update check, settings, README polish | **done**: seen on the owner's phone |
 | 2 | Six aircraft: stealth fighter, swing-wing bomber, flying-wing bomber, Mach-3 reconnaissance jet, heavy bomber, air-launched rocket plane | **built**: all six pass the flight tests; not yet flown on a phone |
 | 3 | Cockpit instruments, more camera views | |
-| 4 | More airports, time of day, wind, turbulence, weather, failures (terrain and clouds came early) | |
+| 4 | More airports, wind, turbulence, weather, failures (terrain, clouds and time of day came early) | |
 
 ## What the tests check
 
@@ -206,7 +212,9 @@ thrusters, and survives re-entry. Last CI run: all pass. The 3D models are check
 the wheels of every model reach exactly where its flight model puts them, and nothing else
 hangs lower, and every triangle faces the way its normals point (until 2026-12-22 the right
 half of every aircraft was lit from the wrong side). Contrails and wingtip vapour are
-checked to stay joined to the aircraft and to fade in. `ModelPreviewTest` draws each model in software (no GPU) from four sides, with
+checked to stay joined to the aircraft and to fade in. `SceneryTest` checks the light at
+each time of day, that cloud shadows lie under their clouds, that ground patterns repeat with
+the 48 km wrap, and that flames start at the model's nozzles. `ModelPreviewTest` draws each model in software (no GPU) from four sides, with
 everything moved, and from the cockpit; CI keeps the pictures with each run as
 **model-previews**.
 
@@ -228,7 +236,15 @@ everything moved, and from the cockpit; CI keeps the pictures with each run as
   feel to fly by tilt; the rocket plane's flight to 350,000 ft (the sky, the ground
   reaching to the horizon and the plume growing in thin air were written for it, but not
   seen); the swing wings moving in flight; whether the bigger aircraft slow older phones.
-- The graphics and HUD changes of 2026-12-22 (lighting, flames, trails, sky, ground patterns,
+- The second set of changes of 2026-12-22 (reshaped aircraft, cockpit displays, farmland,
+  cloud shadows, time of day) has not been on a phone. It was checked the same way as the
+  first set, below: every scene drawn on a PC, and each model laid over a three-view drawing
+  of the real aircraft, where outlines agree to about a line's width nearly everywhere. The
+  wheels do not match the drawings: they stay where the flight model lands on them. On that
+  laptop a frame near the ground takes 15 to 22 ms, against 18 to 25 ms before (ground noise
+  is now read from a texture). Unchecked: a phone's frame rate and loading time, and whether
+  dusk is too dark on a phone screen outdoors.
+- The first graphics and HUD changes of 2026-12-22 (lighting, flames, trails, sky, ground patterns,
   HUD layout) have not been on a phone. They were checked by running the game's own renderer
   and HUD on a PC and drawing the result in a browser (WebGL 2), 17 scenes at 2340×1080 and
   all six aircraft at 16:9 and 4:3. On that laptop's graphics chip a frame takes as long as
@@ -269,7 +285,7 @@ app/src/main/java/jetsim/physics   flight model (pure Kotlin, unit-tested)
 app/src/main/java/jetsim/render    OpenGL ES renderer, meshes, shaders
 app/src/main/java/jetsim/app       activity, HUD and controls, tilt input
 app/src/test/java/jetsim/physics   atmosphere, aerodynamics and handling tests, all six aircraft
-app/src/test/java/jetsim/render    3D models against the flight models; trails; software-drawn previews
+app/src/test/java/jetsim/render    3D models against the flight models; light and ground; trails; software-drawn previews
 release-kit.properties             app name and permanent application id
 tools/make-signing-key.ps1         one-time signing key setup
 .github/workflows/build.yml        test, build, sign, publish

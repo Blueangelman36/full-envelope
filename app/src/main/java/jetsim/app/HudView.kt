@@ -854,6 +854,7 @@ class HudView(
             Entry(if (s.invertPitch) "Pitch: inverted" else "Pitch: normal") { change(s.copy(invertPitch = !s.invertPitch)) },
             Entry("Tilt sensitivity: ${s.tiltSensitivity.label}") { change(s.copy(tiltSensitivity = s.tiltSensitivity.next())) },
             Entry("Graphics: ${s.graphics.label}") { change(s.copy(graphics = s.graphics.next())) },
+            Entry("Time of day: ${s.timeOfDay.label}") { change(s.copy(timeOfDay = s.timeOfDay.next())) },
             Entry("Units: ${s.units.label}") { change(s.copy(units = s.units.next())) },
             Entry(if (s.showFrameRate) "Frame rate: shown" else "Frame rate: hidden") { change(s.copy(showFrameRate = !s.showFrameRate)) },
             Entry(if (s.checkForUpdates) "Update check at start: on" else "Update check at start: off") {
