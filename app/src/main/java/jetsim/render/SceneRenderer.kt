@@ -28,6 +28,7 @@ import kotlin.math.pow
 import kotlin.math.round
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.math.tan
 
 /**
  * Steps the flight model and draws the world, once per display frame, on the GL thread.
@@ -63,6 +64,8 @@ class SceneRenderer : GLSurfaceView.Renderer {
         /** The ground and sky reach at least this far (metres); further when the horizon does. */
         private const val MIN_REACH = 500000.0
 
+        private val SCENERY_CENTRE = Vec3(1000.0, 0.0, 0.0)
+
         /** Default chase camera: 30.8 m from the jet, 13 degrees above its tail. */
         private const val CHASE_DISTANCE = 30.8
         private const val CHASE_ELEVATION_DEG = 13.1
@@ -81,6 +84,8 @@ class SceneRenderer : GLSurfaceView.Renderer {
     private lateinit var airfieldMesh: Gl.Mesh
     private lateinit var flameMesh: Gl.Mesh
     private lateinit var sceneryMesh: Gl.Mesh
+    /** Everything in the scenery mesh is within this of [SCENERY_CENTRE]. */
+    private var sceneryRadius = 0.0
     private lateinit var cloudMesh: Gl.Mesh
     private lateinit var trailMesh: Gl.DynamicMesh
     /** Each aircraft's model and its GL meshes, made the first time it is drawn. */
@@ -134,10 +139,13 @@ class SceneRenderer : GLSurfaceView.Renderer {
         terrainRing = Gl.IndexedMesh(grid, intArrayOf(2), Meshes.terrainIndices(GRID_N, GRID_HOLE))
         airfieldMesh = Gl.Mesh(Meshes.airfield(), intArrayOf(3, 2, 1))
         flameMesh = Gl.Mesh(Meshes.flame(), lit)
-        sceneryMesh = Gl.Mesh(Meshes.scenery(), lit)
+        val scenery = Meshes.scenery()
+        sceneryMesh = Gl.Mesh(scenery, lit)
+        sceneryRadius = (scenery.indices step 10).maxOf { (Vec3(scenery[it].toDouble(), scenery[it + 1].toDouble(), scenery[it + 2].toDouble()) - SCENERY_CENTRE).length() }
         cloudMesh = Gl.Mesh(Meshes.cloudTile(), intArrayOf(3, 2, 2))
         trailMesh = Gl.DynamicMesh(TRAIL_FLOATS, intArrayOf(3, 2))
         models.clear()   // a new GL context: the old meshes are gone
+        locations.clear()
         useModel(FlightSession.sim.spec)
 
         val bits = IntArray(1)
@@ -379,9 +387,13 @@ class SceneRenderer : GLSurfaceView.Renderer {
         GLES30.glUniform1i(loc(litProgram, "uUnlit"), 0)
         GLES30.glUniform1i(loc(litProgram, "uDetail"), 0)
         GLES30.glUniform1f(loc(litProgram, "uAlpha"), 1f)
-        worldModel(Vec3.ZERO - eye, Quat.IDENTITY)
-        setMatrices(litProgram)
-        sceneryMesh.draw()
+        // Buildings and trees: 28 km round the airfield; from 90 km off they are under a pixel.
+        val scenery = SCENERY_CENTRE - eye
+        if (scenery.length() < 90000.0 && visible(scenery, sceneryRadius, cam)) {
+            worldModel(Vec3.ZERO - eye, Quat.IDENTITY)
+            setMatrices(litProgram)
+            sceneryMesh.draw()
+        }
 
         val inCockpit = cameraView == CameraView.COCKPIT
         val strobeOn = (t.timeS % 1.3).let { it < 0.06 || (it > 0.16 && it < 0.22) } && !t.crashed
@@ -414,7 +426,10 @@ class SceneRenderer : GLSurfaceView.Renderer {
         val ty = floor(eye.y / tile)
         val tiles = if (altitude > 5000 && FlightSession.settings.graphics != Graphics.LOW) 2 else 1
         for (i in -tiles..tiles) for (j in -tiles..tiles) {
-            worldModel(Vec3((tx + i) * tile, (ty + j) * tile, 0.0) - eye, Quat.IDENTITY)
+            val corner = Vec3((tx + i) * tile, (ty + j) * tile, 0.0) - eye
+            // Most tiles are behind the camera or off to the side.
+            if (!visible(corner + Vec3(tile / 2, tile / 2, -2500.0), 0.75 * tile + 1000.0, cam)) continue
+            worldModel(corner, Quat.IDENTITY)
             GLES30.glUniformMatrix4fv(loc(cloudProgram, "uModel"), 1, false, model, 0)
             cloudMesh.draw()
         }
@@ -562,7 +577,26 @@ class SceneRenderer : GLSurfaceView.Renderer {
 
     private fun floorMod(v: Double, m: Double) = v - floor(v / m) * m
 
-    private fun loc(program: Int, name: String) = GLES30.glGetUniformLocation(program, name)
+    /**
+     * Where a uniform is. Asked of the driver once: there are 120 to 200 uniforms to set
+     * every frame, and looking each one up by name every time is work for nothing.
+     */
+    private fun loc(program: Int, name: String): Int =
+        locations.getOrPut(program) { HashMap() }.getOrPut(name) { GLES30.glGetUniformLocation(program, name) }
+
+    private val locations = HashMap<Int, HashMap<String, Int>>()
+
+    /**
+     * Whether a sphere (NED, [centre] from the camera) can be on screen: outside the cone
+     * through the picture's corners, nothing of it is.
+     */
+    private fun visible(centre: Vec3, radius: Double, cam: Camera): Boolean {
+        val along = centre dot cam.forward
+        val across = sqrt(max((centre dot centre) - along * along, 0.0))
+        val aspect = width.toDouble() / height
+        val slope = tan(Math.toRadians(cam.fovDeg / 2.0)) * sqrt(1 + aspect * aspect)
+        return (across - along * slope) / sqrt(1 + slope * slope) <= radius
+    }
 
     private fun setMatrices(program: Int) {
         Matrix.multiplyMM(mvp, 0, viewProj, 0, model, 0)

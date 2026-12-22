@@ -125,7 +125,10 @@ uniform float uCamY;
 uniform float uFogDensity;
 vec3 skyColor(vec3 dir) {
     float up = clamp((dir.y + uDip) / (1.0 + uDip), 0.0, 1.0);
-    vec3 col = mix(uHorizon, uZenith, pow(up, 0.5));
+    float grad = sqrt(up);
+    // Above most of the air, the blue shrinks to a thin band on the horizon under a black sky.
+    if (uCamY > 15000.0) grad = mix(grad, 1.0 - exp(-up * 16.0), smoothstep(15000.0, 70000.0, uCamY));
+    vec3 col = mix(uHorizon, uZenith, grad);
     float s = max(dot(dir, uSunDir), 0.0);
     col += uSunGlow * (0.45 * pow(s, 6.0) + 0.6 * pow(s, 60.0));
     return col;
@@ -259,7 +262,7 @@ void main() {
     col *= 0.92 + 0.16 * fnoise(p / 120.0 + h1 * 50.0);
 
     // Crop rows 5 m apart, only where a pixel is small enough to show them.
-    float rowsVis = 1.0 - smoothstep(0.6, 2.5, px);
+    float rowsVis = 1.0 - smoothstep(0.5, 1.5, px);
     float rows = sin((alongX ? p.y : p.x) * 1.2566371);
     col *= 1.0 + rows * 0.08 * rowsVis * step(0.32, kind) * step(kind, 0.84);
 
@@ -271,15 +274,21 @@ void main() {
     col = mix(col, vec3(0.12, 0.20, 0.09), hedge * 0.8);
     col *= 1.0 - 0.05 * smoothstep(15.0, 60.0, px);
 
+    // Where a pixel covers a good part of a field, fade towards the fields' average colour:
+    // single samples of such small squares sparkle as the camera moves.
+    col = mix(col, vec3(0.42, 0.45, 0.25), 0.8 * smoothstep(70.0, 320.0, px));
+
     // Woods: ragged patches, more of them on slopes, and the odd whole field.
     float wn = 0.5 * fnoise(p / 1600.0 + 3.1) + 0.25 * fnoise(p / 800.0 + 7.7) + 0.125 * fnoise(p / 400.0 + 1.9);
     float woodK = smoothstep(0.55, 0.59, wn + slope * 0.8);
     woodK = max(woodK, step(0.93, fhash(cell + 7.7)));
+    // The crowns average 0.5, so the wood is as bright up close as where they are too small
+    // to draw; any difference shows as hard-edged triangles on far slopes.
     float canopyVis = 1.0 - smoothstep(1.5, 6.0, px);
     vec3 wood = vec3(0.13, 0.21, 0.10);
     if (canopyVis > 0.0) {
         float crowns = fnoise(p / 12.0) * fnoise(p / 24.0 + 3.0) * 2.0;
-        wood *= 0.80 + 0.40 * mix(0.5, crowns, canopyVis) - 0.2;
+        wood *= 1.0 + 0.80 * (crowns - 0.5) * canopyVis;
     }
     col = mix(col, wood, woodK);
 
@@ -300,9 +309,13 @@ void main() {
         col = mix(col, wild, smoothstep(0.15, 0.45, mreg));
     }
     if (slope > 0.2) {
+        // Rock is patterned across the face of the slope (along it and by height, in bands),
+        // not from above, which stretched it into streaks on steep ground.
         float r2 = fnoise(p / 200.0);
-        vec3 rock = vec3(0.47, 0.45, 0.42) * (0.82 + 0.3 * fnoise(p / 40.0) + 0.1 * r2);
-        col = mix(col, rock, smoothstep(0.28, 0.45, slope + 0.12 * (r2 - 0.5)));
+        vec2 face = vec2(abs(n.x) > abs(n.z) ? p.y : p.x, vHeight * 2.2);
+        float strata = fnoise(face / vec2(160.0, 60.0)) * 0.6 + fnoise(face / vec2(40.0, 24.0)) * 0.4;
+        vec3 rock = vec3(0.47, 0.45, 0.42) * (0.70 + 0.5 * strata + 0.1 * r2);
+        col = mix(col, rock, smoothstep(0.28, 0.45, slope + 0.12 * (r2 - 0.5) + 0.10 * (strata - 0.5)));
     }
     if (vHeight > 1900.0) {
         float snowLine = 2250.0 + 300.0 * fnoise(p / 1200.0);
@@ -363,7 +376,8 @@ void main() {
     float ay = abs(y);
     float dist = length(vRel);
     int kind = int(vKind + 0.5);
-    float grain = 1.0 + (fhash(floor(vLocal * 3.0)) - 0.5) * 0.10 * (1.0 - smoothstep(60.0, 300.0, dist));
+    float grain = 1.0;
+    if (dist < 160.0) grain += (fnoise(vLocal * 7.0) - 0.5) * 0.16 * (1.0 - smoothstep(30.0, 160.0, dist));
     grain *= 0.94 + 0.12 * fnoise(vLocal / 9.0);
     vec3 col;
     if (kind == 1) {
@@ -431,6 +445,7 @@ in vec4 vColor;
 in vec3 vRel;
 in vec3 vLocal;
 in vec3 vLocalN;
+uniform mat4 uModel;
 uniform int uUnlit;
 uniform int uDetail;
 uniform float uAlpha;
@@ -449,7 +464,14 @@ void main() {
     vec3 albedo = vColor.rgb;
     float gloss = vColor.a;
     if (uUnlit == 1) {
-        frag = vec4(albedo, uAlpha * gloss);
+        // Solid face-on, nothing edge-on: a glow with no hard outline. Measured round the
+        // flame's own axis (model x), because from straight behind, where the chase camera
+        // is, the whole tube is edge-on and would vanish.
+        vec3 v = normalize(vRel);
+        float along = dot(v, normalize(uModel[0].xyz));
+        float across = sqrt(max(1.0 - along * along, 0.0));
+        float facing = min(abs(dot(normalize(vNormal), v)) / max(across, 0.02), 1.0);
+        frag = vec4(albedo, uAlpha * gloss * facing * sqrt(facing));
         return;
     }
     float alpha = uAlpha;
@@ -475,6 +497,8 @@ void main() {
         vec3 sunCol = vec3(1.0, 0.95, 0.86);
         float diff = max(dot(n, l), 0.0);
         vec3 hemi = mix(uGround * 1.2, uZenith * 0.6 + uHorizon * 0.5, 0.5 + 0.5 * n.y);
+        // Light from the whole sky is paler than the sky overhead; unmixed, it turned grey paint blue.
+        hemi = mix(vec3(dot(hemi, vec3(0.3, 0.5, 0.2))), hemi, 0.5);
         col = albedo * (hemi * 0.75 + sunCol * diff * 0.85);
         vec3 h = normalize(l + v);
         float spec = pow(max(dot(n, h), 0.0), mix(12.0, 160.0, gloss)) * gloss * 1.5;

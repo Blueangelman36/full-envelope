@@ -1,6 +1,7 @@
 package jetsim.render
 
 import jetsim.physics.Aircraft
+import jetsim.physics.Vec3
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -23,6 +24,24 @@ class AircraftModelsTest {
             val triangles = model.parts.sumOf { it.mesh.size } / 30
             println("[${spec.name}] ${model.parts.size} parts, $triangles triangles")
             assertTrue("${spec.name}: $triangles triangles is a lot for a phone", triangles < 60000)
+        }
+    }
+
+    /**
+     * The lit shader turns the normal round on a back face, so a triangle wound against its
+     * own normals is lit from the wrong side. Mirrored panels were, and the right half of
+     * every aircraft was dark (found 2026-12-22).
+     */
+    @Test
+    fun everyTriangleIsWoundTheWayItsNormalsPoint() {
+        for (spec in Aircraft.all) for (p in AircraftModels.build(spec).parts) {
+            var backwards = 0
+            for (i in p.mesh.indices step 30) {
+                fun v(vertex: Int, at: Int) = (i + vertex * 10 + at).let { Vec3(p.mesh[it].toDouble(), p.mesh[it + 1].toDouble(), p.mesh[it + 2].toDouble()) }
+                val face = (v(1, 0) - v(0, 0)) cross (v(2, 0) - v(0, 0))
+                if (face.length() > 1e-9 && (face dot (v(0, 3) + v(1, 3) + v(2, 3))) < 0) backwards++
+            }
+            assertEquals("${spec.name} ${p.kind} (side ${p.side}): triangles wound backwards", 0, backwards)
         }
     }
 

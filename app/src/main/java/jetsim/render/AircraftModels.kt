@@ -83,7 +83,8 @@ object AircraftModels {
     private val white = rgb(0.92f, 0.92f, 0.90f, -1f)
     private val red = rgb(1.0f, 0.12f, 0.08f, -1f)
     private val green = rgb(0.15f, 1.0f, 0.3f, -1f)
-    private val glow = floatArrayOf(1.0f, 0.62f, 0.28f, 0.9f)
+    private val glow = floatArrayOf(1.0f, 0.72f, 0.38f, 0.95f)
+    private val rim = floatArrayOf(1.0f, 0.42f, 0.12f, 0.45f)
 
     /** The model for [spec]. */
     fun build(spec: AircraftSpec): AircraftModel = when (spec.id) {
@@ -216,8 +217,7 @@ object AircraftModels {
             body.cylinder(n + Vec3(length, 0.0, 0.0), n, r, metal, 14, intake)
             body.cylinder(n + Vec3(0.02, 0.0, 0.0), n + Vec3(-0.01, 0.0, 0.0), r * 0.8, hot, 14, intake)
             val c = n + Vec3(-0.03, 0.0, 0.0)
-            val q = r * 0.75
-            g.quad(c + Vec3(0.0, -q, -q), c + Vec3(0.0, q, -q), c + Vec3(0.0, q, q), c + Vec3(0.0, -q, q), glow)
+            g.disc(c, r * 0.78, glow, rim)
         }
         parts += Part(PartKind.NOZZLE_GLOW, g.build())
     }

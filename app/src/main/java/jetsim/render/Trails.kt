@@ -16,13 +16,16 @@ import kotlin.math.pow
 class Trails {
     private class Point(val pos: Vec3, val time: Double, val connected: Boolean)
 
-    private class Emitter(val life: Double, val startWidth: Double, val endWidth: Double, val alpha: Double) {
+    /** [fadeIn]: seconds a trail takes to appear, so a contrail forms behind the jet, not at the nozzle. */
+    private class Emitter(val life: Double, val startWidth: Double, val endWidth: Double, val alpha: Double, val fadeIn: Double) {
         val points = ArrayDeque<Point>()
         var wasOn = false
+        /** Where the trail comes out right now; joins the last point dropped to the aircraft. */
+        var head = Vec3.ZERO
     }
 
-    private val contrails = List(4) { Emitter(life = 30.0, startWidth = 1.5, endWidth = 28.0, alpha = 0.7) }
-    private val vortices = List(2) { Emitter(life = 1.6, startWidth = 0.35, endWidth = 1.6, alpha = 0.5) }
+    private val contrails = List(4) { Emitter(life = 30.0, startWidth = 0.8, endWidth = 28.0, alpha = 0.55, fadeIn = 0.08) }
+    private val vortices = List(2) { Emitter(life = 1.6, startWidth = 0.35, endWidth = 1.6, alpha = 0.5, fadeIn = 0.03) }
     private val all = contrails + vortices
     private var lastEmit = -1.0
     private var lastTime = 0.0
@@ -37,8 +40,8 @@ class Trails {
         if (t.timeS < lastTime) clear()
         lastTime = t.timeS
         for (e in all) while (e.points.isNotEmpty() && t.timeS - e.points.first().time > e.life) e.points.removeFirst()
-        if (t.timeS - lastEmit < 0.05) return
-        lastEmit = t.timeS
+        val drop = t.timeS - lastEmit >= 0.05
+        if (drop) lastEmit = t.timeS
 
         // Contrails form in the cold air of the upper troposphere and lower stratosphere.
         val alt = t.altitudeFt * 0.3048
@@ -48,16 +51,18 @@ class Trails {
         val picks = if (n <= 4) spec.nozzles else spec.nozzles.sortedBy { it.y }.let { s -> listOf(s[0], s[n / 2 - 1], s[n / 2], s[n - 1]) }
         for ((i, e) in contrails.withIndex()) {
             val nozzle = picks.getOrNull(i)
-            emit(e, if (nozzle == null) t.position else t.position + t.attitude.rotate(nozzle + Vec3(-2.0, 0.0, 0.0)), contrailOn && nozzle != null, t.timeS)
+            emit(e, if (nozzle == null) t.position else t.position + t.attitude.rotate(nozzle + Vec3(-2.0, 0.0, 0.0)), contrailOn && nozzle != null, t.timeS, drop)
         }
         val vortexOn = !t.crashed && !t.onGround && t.trueKt > 150 && (t.loadFactor > maxOf(1.6, 0.5 * spec.maxLoadFactor) || abs(t.alphaDeg) > 14)
         for ((i, side) in listOf(-1.0, 1.0).withIndex()) {
             val tip = spec.wingtip
-            emit(vortices[i], t.position + t.attitude.rotate(Vec3(tip.x, side * tip.y, tip.z)), vortexOn, t.timeS)
+            emit(vortices[i], t.position + t.attitude.rotate(Vec3(tip.x, side * tip.y, tip.z)), vortexOn, t.timeS, drop)
         }
     }
 
-    private fun emit(e: Emitter, pos: Vec3, on: Boolean, time: Double) {
+    private fun emit(e: Emitter, pos: Vec3, on: Boolean, time: Double, drop: Boolean) {
+        e.head = pos
+        if (!drop) return
         if (on) e.points.addLast(Point(pos, time, e.wasOn))
         e.wasOn = on
     }
@@ -71,16 +76,21 @@ class Trails {
         fun gl(v: Vec3) = Vec3(v.y, -v.z, -v.x)
         for (e in all) {
             var prev: Point? = null
-            for (p in e.points) {
+            // The last stretch runs to where the aircraft is now, or the trail would lag up to
+            // 50 ms behind it (15 m at 600 knots) and jump forward at each new point.
+            val live = if (e.wasOn) Point(e.head, now, true) else null
+            for (k in 0..e.points.size) {
+                val p = (if (k < e.points.size) e.points[k] else live) ?: break
                 val a = prev
                 prev = p
                 if (a == null || !p.connected) continue
                 if (n + 30 > out.size) return n
+                if ((p.pos - a.pos).length() < 0.01) continue
                 val r0 = gl(a.pos - eye)
                 val r1 = gl(p.pos - eye)
                 val side = ((r1 - r0) cross r0).normalized()
                 fun width(pt: Point) = e.startWidth + (e.endWidth - e.startWidth) * ((now - pt.time) / e.life).coerceIn(0.0, 1.0).pow(0.6)
-                fun alpha(pt: Point) = (e.alpha * (1 - ((now - pt.time) / e.life).coerceIn(0.0, 1.0)).pow(1.5)).toFloat()
+                fun alpha(pt: Point) = (e.alpha * ((now - pt.time) / e.fadeIn).coerceIn(0.0, 1.0) * (1 - ((now - pt.time) / e.life).coerceIn(0.0, 1.0)).pow(1.5)).toFloat()
                 val w0 = width(a); val w1 = width(p)
                 val a0 = r0 + side * w0; val b0 = r0 - side * w0
                 val a1 = r1 + side * w1; val b1 = r1 - side * w1

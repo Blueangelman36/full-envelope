@@ -73,8 +73,10 @@ can watch this repository's Releases page and install new versions for you.
   idle, **BRAKE**.
 - The fly-by-wire system holds the attitude when the phone is centred, limits you to the
   aircraft's g limit (9 g in the fighter), and won't let you pull past the stall.
-- **VIEW** cycles the cameras: chase (follows smoothly), locked (bolted to the jet), cockpit,
-  fly-by (watches you pass) and tower.
+- The bottom button on the right, named after the current view, cycles the cameras: chase
+  (follows smoothly), locked (bolted to the jet), cockpit, fly-by (watches you pass) and
+  tower. Fly-by and tower show your bank and pitch on a small dial, since the pitch ladder
+  would line up with nothing there.
 - **Move the camera**: drag anywhere that isn't a control to swing the camera round the jet
   (in the cockpit: to look round); pinch to zoom; double-tap to put it back. It stays where
   you leave it, for each view, even after you close the app.
@@ -92,7 +94,7 @@ aircraft. The app remembers the one you flew last. **MENU** lists each one's sta
 | Aircraft | What it is | How it flies |
 |---|---|---|
 | Stealth fighter | Twin-engine air-superiority fighter | Mach 2 with afterburner, supercruises past Mach 1.3 without; 9 g. |
-| Swing-wing bomber | Four-engine supersonic bomber whose wings swing from 15° to 67.5° | The wings move by themselves: forward with flaps or gear down, back between about Mach 0.55 and 0.9 (**WING** under the throttle). Mach 1.2 at 30,000 ft. Long take-off run. |
+| Swing-wing bomber | Four-engine supersonic bomber whose wings swing from 15° to 67.5° | The wings move by themselves: forward with flaps or gear down, back between about Mach 0.55 and 0.9 (**WING** under the speed). Mach 1.2 at 30,000 ft. Long take-off run. |
 | Flying-wing bomber | Tailless stealth bomber, four buried engines, no afterburner | No flaps. It yaws with split surfaces at the wingtips, which open together as its speed brake. Mach 0.9 at 40,000 ft. Slow to pitch. |
 | Mach 3 reconnaissance jet | Twin-engine jet whose engines become ramjets at speed | Its engines give more and more thrust as it goes faster, up to Mach 3.2: keep the afterburner on and climb to 75,000 ft. No flaps, no speed brake; it lands fast (about 170 knots). Try **High and fast**. |
 | Heavy bomber | Eight-engine long-range subsonic bomber | Bicycle main gear and outrigger wheels under the wings: it takes off and lands nearly level (lift off by about 5°). Mach 0.88. Rolls slowly. |
@@ -100,7 +102,7 @@ aircraft. The app remembers the one you flew last. **MENU** lists each one's sta
 
 On a jet without afterburner the top of the throttle reads **MAX**. **OVERSPEED** flashes
 past the aircraft's top speed; buttons for things an aircraft doesn't have (flaps on the
-flying wing, a speed brake on the Mach 3 jet) are faded and do nothing.
+flying wing, a speed brake on the Mach 3 jet) are not shown.
 
 ### Settings (MENU → Settings)
 
@@ -140,18 +142,23 @@ Tap a setting to change it; each is kept between launches.
     500 km, with the Earth's curvature. Fields, crop rows, hedges, woods, roads, lakes that
     reflect the sky, rock on steep slopes, snow on the peaks.
   - Sky and haze: haze thins with height, and the ground fades into exactly the sky's
-    colour at the horizon. From high up the horizon drops and the sky darkens.
+    colour at the horizon. From high up the horizon drops and the sky darkens, to black
+    with a thin blue band along the horizon at 70 km.
   - The jet: smooth skin with sharp chines, panel lines and two-tone grey; reflections of
     the sky; a see-through gold canopy with a pilot inside; flaperons, ailerons,
     leading-edge flaps, rudders and tailplanes that move with the controls; a speed brake;
     gear that swings down out of bays with doors, struts that compress; navigation lights
     and strobes; a shadow on the ground in its own shape.
   - Lit, ragged cumulus; contrails above about 25,000 ft; wingtip vapour in hard pulls; an
-    afterburner plume with shock diamonds and glowing nozzles.
+    afterburner plume with shock diamonds, soft edges and glowing nozzles.
+  - Nothing is loaded from image files: every pattern is computed, so the whole app is
+    about 0.13 MB. Cloud tiles and scenery outside the picture are skipped.
   - CI compiles every shader before building, since a shader error would only show on the
     phone.
 - **Phone** (`jetsim/app`): the gravity sensor for tilt, a HUD and controls drawn on top,
-  a settings page.
+  a settings page. The HUD is laid out for a small screen: readouts and buttons sit at the
+  sides, warnings in one row under the heading, and nothing but the horizon line and the
+  boresight crosses the aircraft. Buttons answer to touches a little outside their outline.
 - **Updates** (`jetsim/app/UpdateCheck.kt`): when the app opens it reads this repository's
   public Releases list from GitHub (no account or token involved), picks the highest
   `build-<number>` that has its APK attached, and offers it if that number is higher than
@@ -197,7 +204,9 @@ Mach 0.9 and come forward for landing; the rocket plane burns for 60–100 s, pa
 (reaches about 6.7), climbs above 250,000 ft (about 350,000), turns in space on its
 thrusters, and survives re-entry. Last CI run: all pass. The 3D models are checked too:
 the wheels of every model reach exactly where its flight model puts them, and nothing else
-hangs lower. `ModelPreviewTest` draws each model in software (no GPU) from four sides, with
+hangs lower, and every triangle faces the way its normals point (until 2026-12-22 the right
+half of every aircraft was lit from the wrong side). Contrails and wingtip vapour are
+checked to stay joined to the aircraft and to fade in. `ModelPreviewTest` draws each model in software (no GPU) from four sides, with
 everything moved, and from the cockpit; CI keeps the pictures with each run as
 **model-previews**.
 
@@ -219,6 +228,12 @@ everything moved, and from the cockpit; CI keeps the pictures with each run as
   feel to fly by tilt; the rocket plane's flight to 350,000 ft (the sky, the ground
   reaching to the horizon and the plume growing in thin air were written for it, but not
   seen); the swing wings moving in flight; whether the bigger aircraft slow older phones.
+- The graphics and HUD changes of 2026-12-22 (lighting, flames, trails, sky, ground patterns,
+  HUD layout) have not been on a phone. They were checked by running the game's own renderer
+  and HUD on a PC and drawing the result in a browser (WebGL 2), 17 scenes at 2340×1080 and
+  all six aircraft at 16:9 and 4:3. On that laptop's graphics chip a frame takes as long as
+  before (19 to 26 ms near the ground, old and new). Unchecked: whether the smaller text and
+  buttons are comfortable in the hand, and a phone's frame rate.
 - Each aircraft's figures are its class's public numbers, approximately; handling (how fast
   it rolls, how it lands) was tuned until the tests passed and may need adjusting by feel.
 
@@ -254,7 +269,7 @@ app/src/main/java/jetsim/physics   flight model (pure Kotlin, unit-tested)
 app/src/main/java/jetsim/render    OpenGL ES renderer, meshes, shaders
 app/src/main/java/jetsim/app       activity, HUD and controls, tilt input
 app/src/test/java/jetsim/physics   atmosphere, aerodynamics and handling tests, all six aircraft
-app/src/test/java/jetsim/render    3D models against the flight models; software-drawn previews
+app/src/test/java/jetsim/render    3D models against the flight models; trails; software-drawn previews
 release-kit.properties             app name and permanent application id
 tools/make-signing-key.ps1         one-time signing key setup
 .github/workflows/build.yml        test, build, sign, publish

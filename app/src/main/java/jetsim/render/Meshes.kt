@@ -44,8 +44,26 @@ class MeshBuilder {
 
     /** A smooth-shaded quad: each corner has its own normal. */
     fun quadN(a: Vec3, na: Vec3, b: Vec3, nb: Vec3, c: Vec3, nc: Vec3, d: Vec3, nd: Vec3, color: FloatArray) {
-        vertex(a, na, color); vertex(b, nb, color); vertex(c, nc, color)
-        vertex(a, na, color); vertex(c, nc, color); vertex(d, nd, color)
+        triN(a, na, b, nb, c, nc, color)
+        triN(a, na, c, nc, d, nd, color)
+    }
+
+    /**
+     * A smooth-shaded triangle, wound to agree with its normals. The lit shader turns the
+     * normal round on a back face, so a mirrored panel wound the other way was lit from
+     * underneath: the right half of every aircraft was dark until 2026-12-22.
+     */
+    private fun triN(a: Vec3, na: Vec3, b: Vec3, nb: Vec3, c: Vec3, nc: Vec3, color: FloatArray) {
+        val backwards = (((b - a) cross (c - a)) dot (na + nb + nc)) < 0
+        vertex(a, na, color)
+        if (backwards) { vertex(c, nc, color); vertex(b, nb, color) } else { vertex(b, nb, color); vertex(c, nc, color) }
+    }
+
+    /** A round disc facing back along -x, shading from [middle] to [rim]. */
+    fun disc(center: Vec3, radius: Double, middle: FloatArray, rim: FloatArray, segments: Int = 14) {
+        val back = Vec3(-1.0, 0.0, 0.0)
+        fun p(i: Int): Vec3 { val a = 2 * PI * i / segments; return center + Vec3(0.0, radius * cos(a), radius * sin(a)) }
+        for (i in 0 until segments) { vertex(center, back, middle); vertex(p(i + 1), back, rim); vertex(p(i), back, rim) }
     }
 
     /** Axis-aligned box in the mesh's own frame. */
@@ -568,12 +586,13 @@ object Meshes {
     /**
      * The afterburner plume, one unit long, pointing back along -x: rings whose radius and
      * brightness pulse four times along its length (shock diamonds). The fourth colour
-     * channel is opacity here, fading to nothing at the tail.
+     * channel is opacity here, fading to nothing at the tail. Colours and normals are per
+     * vertex, so it shades smoothly and the shader can soften its outline.
      */
     fun flame(): FloatArray {
         val m = MeshBuilder()
         val rings = 28
-        val segments = 12
+        val segments = 14
         fun ring(k: Int): Pair<List<Vec3>, FloatArray> {
             val x = k.toDouble() / rings
             val diamond = 0.5 + 0.5 * cos(x * 2 * PI * 4)
@@ -594,10 +613,12 @@ object Meshes {
         }
         for (k in 0 until rings) {
             val (a, ca) = ring(k)
-            val (b, _) = ring(k + 1)
+            val (b, cb) = ring(k + 1)
+            fun n(s: Int): Vec3 { val t = 2 * PI * s / segments; return Vec3(0.0, cos(t), sin(t)) }
             for (s in 0 until segments) {
                 val t = (s + 1) % segments
-                m.quad(a[s], b[s], b[t], a[t], ca)
+                m.vertex(a[s], n(s), ca); m.vertex(b[s], n(s), cb); m.vertex(b[t], n(t), cb)
+                m.vertex(a[s], n(s), ca); m.vertex(b[t], n(t), cb); m.vertex(a[t], n(t), ca)
             }
         }
         return m.build()

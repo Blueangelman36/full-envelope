@@ -58,6 +58,18 @@ only pass/fail.
   a +y hinge moves a trailing edge down; hinge axes are turned to point right (+y), or up
   for the fins, so one angle moves both sides alike. `SceneRenderer.partAngle` has the
   signs for each part.
+- **Triangles are wound to agree with their normals.** The lit shader flips the normal on a
+  back face, so a mirrored panel wound the other way is lit from the wrong side: the right
+  half of every aircraft was dark until 2026-12-22. `quadN` swaps the winding itself; a mesh
+  built vertex by vertex must get it right (`AircraftModelsTest` checks the aircraft).
+- **The flame's soft edge is measured round its own axis** (`uUnlit` in the lit shader). A
+  plain face-on fade makes the plume vanish from straight behind, where the chase camera is.
+- **Uniform locations are cached** (`SceneRenderer.loc`) and the cache is cleared in
+  `onSurfaceCreated`: a new GL context has new programs, and Android may reuse their numbers.
+- **HUD space is planned**: warnings go in the one row under the heading, readouts at the
+  sides, and from outside views the ladder stops at the boresight, so the aircraft stays
+  clear. Buttons are drawn smaller than they respond (the insets in `HudView.down`); keep both when
+  moving them. A control an aircraft lacks isn't drawn, and touches there move the camera.
 - **HUD labels scale from `baseText`, never from the paint's current size.** label() sets
   the paint's size, so scaling from it shrank the text to nothing within a second (0.1.6).
 - **Tilt is measured against the calibration taken at each flight start**, not against
