@@ -176,14 +176,18 @@ Tap a setting to change it; each is kept between launches.
     with a thin blue band along the horizon at 70 km. Streaks of ice cloud at 9.5 km. A touch
     of noise, less than one step of colour, keeps the sky from showing bands.
   - Light (`Daylight.kt`): midday, evening, dusk or dawn, chosen in Settings.
-  - The aircraft: each shaped after photos and three-view drawings of the real one, 4,400
-    to 17,100 triangles; intakes with depth, framed windows, uneven panel lines, streaks and
+  - The aircraft: each shaped after photos and three-view drawings of the real one, 6,800
+    to 19,500 triangles; intakes with depth, framed windows, uneven panel lines, streaks and
     soot; shaded by its own shape, worked out once when it loads; reflections of the sky.
     The fighter has a see-through gold canopy with a pilot inside. Flaperons, ailerons,
     leading-edge flaps, rudders and tailplanes that move with the controls; a speed brake;
     gear that swings down out of bays with doors, struts that compress; navigation lights
     and strobes; a shadow on the ground in its own shape, and shadows of its fins, wings and
     engines on itself.
+  - Markings placed after photos (`Markings.kt`): U.S. AIR FORCE or USAF, the star and bars and a
+    tail number on each, the yellow NASA band on the rocket plane and the Mach 3 bomber, and
+    everything in one dark or pale grey on those that would rather not be seen. The flying wing
+    has only its wing marks. They are drawn as shapes, so they stay sharp close up.
   - Cumulus with flat bases, small to towering, lit as whole clouds; contrails above about 25,000 ft; wingtip vapour in hard pulls; an
     afterburner plume with shock diamonds, soft edges and glowing nozzles.
   - Nothing is loaded from image files: every pattern is computed, so the whole app is
@@ -260,6 +264,11 @@ everything moved, and from the cockpit; CI keeps the pictures with each run as
 
 ## What is not verified
 
+- **The markings of 2026-12-23 have not been on a phone.** They were checked by the tests and in
+  pictures of all seven aircraft from both sides, above and below. Where each goes follows
+  photos where one showed it; the rest (some sizes, the tail numbers and codes, the spy plane's
+  body lettering) is a likely choice, not a copy of one airframe. Building an aircraft takes 10 to
+  30 ms longer on a laptop; frame times there didn't change by more than they vary between runs.
 - **The graphics changes of 2026-12-23 have not been on a phone** (shadows on the aircraft, new
   clouds and high cloud, treetops, mountains, lake shores, the airfield). They were checked by
   the tests and by drawing the game's own renderer on a PC: 67 scenes, with all seven aircraft,

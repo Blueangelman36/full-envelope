@@ -176,7 +176,7 @@ internal object ModelHighSpeed {
         for (s in listOf(-1.0, 1.0)) parts += ModelKit.door(PartKind.NOSE_DOOR, Vec3(noseX + 2.2, s * 0.30, 0.63), Vec3(noseX - 0.2, s * 0.30, 0.63), Vec3(0.0, -s * 0.29, 0.01), s, skin)
         parts += ModelKit.cockpit(eye, 0.4, frame = false)
         parts += ModelKit.strobes(Vec3(-2.0, 0.0, 0.63), Vec3(-2.0, 0.0, -1.07))
-        return ModelKit.shaded(parts, spec.nozzles.map { it to 0.8 })
+        return ModelKit.shaded(Markings.paint(parts, Markings.mach3()), spec.nozzles.map { it to 0.8 })
     }
 
     private operator fun DoubleArray.component6() = this[5]
@@ -246,19 +246,13 @@ internal object ModelHighSpeed {
             ), droop)
             parts += Part(PartKind.STAB, mesh { panelOf(st, 0.0, 1.0, 0.0, 1.0, wingPaint, nu = 4, nv = 6) }, Vec3(-5.9, side * 0.95, 0.10), Vec3.Y, side)
 
-            // Speed brakes: the back of the lower fin's sides, opening outwards.
+            // Speed brakes: the back of the upper fin's foot, opening outwards.
             parts += Part(PartKind.SPEED_BRAKE, mesh { box(Vec3(-6.45, side * 0.185, -0.86), Vec3(0.55, 0.018, 0.19), moving) }, Vec3(-5.90, side * 0.185, -0.86), Vec3(0.0, 0.0, side), side)
         }
 
         // Fins are plain wedges, thick and square at the back; the upper one's outer part turns.
         body.wedge(-0.55, -1.10, -4.02, -4.34, -7.05, 0.16, wingPaint)
-        parts += Part(PartKind.RUDDER, mesh {
-            wedge(-1.12, -1.92, -4.35, -4.82, -7.05, 0.16, wingPaint)
-            for (s in listOf(-1.0, 1.0)) {
-                fun p(x: Double, z: Double): Vec3 { val le = -4.35 - (-z - 1.12) * 0.59; return Vec3(x, s * (0.16 * (le - x) / (le + 7.05) + 0.012), z) }
-                plate(listOf(p(-4.85, -1.38), p(-7.04, -1.38), p(-7.04, -1.76), p(-5.05, -1.76)), yellow, Vec3(0.0, s, 0.0))
-            }
-        }, Vec3(-6.0, 0.0, -1.12), UP)
+        parts += Part(PartKind.RUDDER, mesh { wedge(-1.12, -1.92, -4.35, -4.82, -7.05, 0.16, wingPaint) }, Vec3(-6.0, 0.0, -1.12), UP)
         body.wedge(0.60, 1.12, -4.05, -4.36, -7.03, 0.16, wingPaint)
         body.jetPipe(spec.nozzles[0], 0.37, 0.55, glow, base = 0.47)
         parts += Part(PartKind.BODY, body.build())
@@ -268,7 +262,7 @@ internal object ModelHighSpeed {
         for (i in 1..2) parts += ModelKit.gearLeg(spec, i, 0.45, 0.0, emptyList(), PartKind.MAIN_GEAR, Vec3.Y, Math.toRadians(-50.0), 0.05)
         parts += ModelKit.cockpit(eye, 0.32, frame = false)
         parts += ModelKit.strobes(Vec3(-6.9, 0.0, -2.07))
-        return ModelKit.shaded(parts, listOf(spec.nozzles[0] to 0.6))
+        return ModelKit.shaded(Markings.paint(parts, Markings.rocket()), listOf(spec.nozzles[0] to 0.6))
     }
 
     /** A wedge-section fin from [z0] to [z1]: sharp at the front, 2 x [half] thick at the back. */

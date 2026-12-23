@@ -339,12 +339,12 @@ class SceneRenderer : GLSurfaceView.Renderer {
                     flybyEye = eye
                 }
                 val toPlane = t.position - eye
-                Camera(eye, if (toPlane.length() > 1) toPlane.normalized() else Vec3.X, Vec3(0.0, 0.0, -1.0), (zoomFor(toPlane.length(), 120.0) * adj.zoom.toFloat()).coerceIn(1f, 70f), 1f)
+                Camera(eye, if (toPlane.length() > 1) toPlane.normalized() else Vec3.X, Vec3(0.0, 0.0, -1.0), (zoomFor(toPlane.length(), 120.0) * adj.zoom.toFloat()).coerceIn(1f, 70f), nearFor(toPlane.length()))
             }
             CameraView.TOWER -> {
                 val eye = Vec3(1400.0, 130.0, -36.0)
                 val toPlane = t.position - eye
-                Camera(eye, if (toPlane.length() > 1) toPlane.normalized() else Vec3.X, Vec3(0.0, 0.0, -1.0), (zoomFor(toPlane.length(), 300.0) * adj.zoom.toFloat()).coerceIn(1f, 70f), 1f)
+                Camera(eye, if (toPlane.length() > 1) toPlane.normalized() else Vec3.X, Vec3(0.0, 0.0, -1.0), (zoomFor(toPlane.length(), 300.0) * adj.zoom.toFloat()).coerceIn(1f, 70f), nearFor(toPlane.length()))
             }
         }
     }
@@ -352,6 +352,12 @@ class SceneRenderer : GLSurfaceView.Renderer {
     /** Narrows a fixed camera's view as the aircraft gets further away, like a zoom lens. */
     private fun zoomFor(distance: Double, wideUntil: Double): Float =
         (FOV_Y_DEG * (wideUntil / max(distance, wideUntil)).pow(0.8)).toFloat().coerceIn(1.5f, FOV_Y_DEG)
+
+    /**
+     * How near a fixed camera starts to see: further out the further it is zoomed. Depth is finest
+     * close to that distance, and at 1 m the paint on an aircraft 1 km away flickered through its skin.
+     */
+    private fun nearFor(distance: Double): Float = (0.01 * distance).toFloat().coerceIn(1f, 15f)
 
     private fun setAtmosphere(altitude: Double) {
         val h = altitude / 1000.0

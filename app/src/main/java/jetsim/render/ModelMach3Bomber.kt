@@ -194,6 +194,6 @@ internal object ModelMach3Bomber {
         }
         parts += ModelKit.cockpit(eye, 0.55)
         parts += ModelKit.strobes(Vec3(-3.0, 0.0, 2.12), Vec3(0.0, 0.0, -2.18))
-        return ModelKit.shaded(parts, spec.nozzles.map { it to 0.6 })
+        return ModelKit.shaded(Markings.paint(parts, Markings.mach3Bomber()), spec.nozzles.map { it to 0.6 })
     }
 }

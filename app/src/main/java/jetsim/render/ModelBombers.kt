@@ -184,7 +184,7 @@ internal object ModelBombers {
         }
         parts += ModelKit.cockpit(eye, 0.85)
         parts += ModelKit.strobes(fin.at(1.0, 0.6), Vec3(2.0, 0.0, 0.72))
-        return ModelKit.shaded(parts, spec.nozzles.map { it to 0.75 })
+        return ModelKit.shaded(Markings.paint(parts, Markings.swingWing()), spec.nozzles.map { it to 0.75 })
     }
 
     /** A strip on [b]'s belly, [half] degrees either side of the bottom. */
@@ -302,7 +302,7 @@ internal object ModelBombers {
         }
         parts += ModelKit.cockpit(eye, 0.9)
         parts += ModelKit.strobes(Vec3(1.0, 0.0, -1.68), Vec3(1.0, 0.0, 1.52))
-        return ModelKit.shaded(parts, spec.nozzles.map { Vec3(-5.6, it.y, -0.3) to 0.8 })
+        return ModelKit.shaded(Markings.paint(parts, Markings.flyingWing()), spec.nozzles.map { Vec3(-5.6, it.y, -0.3) to 0.8 })
     }
 
     // ---- Heavy bomber ------------------------------------------------------------------
@@ -457,6 +457,6 @@ internal object ModelBombers {
         })
         parts += ModelKit.cockpit(eye, 0.9)
         parts += ModelKit.strobes(fin.at(1.0, 0.5), Vec3(0.0, 0.0, 1.98))
-        return ModelKit.shaded(parts, spec.nozzles.flatMap { n -> listOf(n + Vec3(0.0, -0.74, 0.0) to 0.6, n + Vec3(0.0, 0.74, 0.0) to 0.6) })
+        return ModelKit.shaded(Markings.paint(parts, Markings.heavy()), spec.nozzles.flatMap { n -> listOf(n + Vec3(0.0, -0.74, 0.0) to 0.6, n + Vec3(0.0, 0.74, 0.0) to 0.6) })
     }
 }

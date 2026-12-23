@@ -10,7 +10,10 @@ inspired by 2009-era mobile flight simulators, but it is not a copy of any of th
 the names, code, textures and UI original. Aircraft are described by class ("stealth
 fighter"), with public, approximate figures. Since 2026-12-22 the owner wants each 3D model
 as close as possible to the real aircraft of its class, so shapes and paint follow photos
-and three-view drawings; real names, insignia and unit markings stay out.
+and three-view drawings. Since 2026-12-23 the owner also wants the markings the real ones wear (USAF,
+NASA, the star and bars, tail numbers), so those are on the aircraft. Names in the menus and
+text stay by class, and the app itself must not look like a NASA or Air Force product: no
+agency logos on its icon, menus or releases.
 
 ## Build and test
 
@@ -149,6 +152,15 @@ only pass/fail.
   `ModelFighter`, `ModelBombers`, `ModelHighSpeed`, `ModelMach3Bomber`. Gear bays are painted by `gearBay`, a gear
   part, so they only show with the gear down; doors sit 5 cm inside the skin when shut, or
   slivers show outside the hull.
+- **Markings are triangles, not a picture** (`Markings.kt`): letters and stars cut along the
+  skin's own triangles, laid 1.8 cm off it (2.8 cm for letters on a band) and added to the part
+  they fall on, so they turn with it. Each builder calls `Markings.paint` just before
+  `ModelKit.shaded`. Only kinds in `Markings.PAINTED` take paint: a panel lying over a marked
+  part must be in it, or it hides the mark. Shapes in one mark must meet, not overlap, unless
+  they are the same colour. `MarkingsTest` fails if any piece misses the skin or is covered, so
+  run it after moving a wing, a fin or a mark.
+- **`SceneRenderer.nearFor`** moves the near limit of the fly-by and tower cameras out with
+  distance. At a fixed 1 m, depth is too coarse for paint 2 cm off the skin 1 km away.
 - **The light comes from `TimeOfDay` / `Daylight`**, picked up every frame. Midday must light
   level ground at about 1 (`SceneryTest`), or every ground colour shifts. Its constant names
   are saved in settings (`timeOfDay`): never rename one.

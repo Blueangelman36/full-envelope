@@ -82,7 +82,7 @@ internal object ModelFighter {
         val up = Vec3(0.0, side * sin(cant), -cos(cant))
         val root = Vec3(0.0, side * 1.58, -0.30)
         fun s(le: Double, te: Double, h: Double, t: Double) = Planform.Station(root + Vec3(le, 0.0, 0.0) + up * h, root + Vec3(te, 0.0, 0.0) + up * h, t, t)
-        return Planform(listOf(s(-3.10, -7.35, 0.0, 0.15), s(-4.45, -6.02, 2.95, 0.045), s(-4.62, -5.86, 3.12, 0.015)), Vec3(0.0, side * cos(cant), side * sin(cant)))
+        return Planform(listOf(s(-3.10, -7.35, 0.0, 0.15), s(-4.45, -6.02, 2.95, 0.045), s(-4.62, -5.86, 3.12, 0.015)), Vec3(0.0, side * cos(cant), sin(cant)))
     }
 
     private const val LEF_V = 0.13
@@ -166,7 +166,7 @@ internal object ModelFighter {
                 quad(c + Vec3(0.0, -0.36, -0.20), c + Vec3(0.0, 0.36, -0.20), c + Vec3(0.0, 0.36, 0.20), c + Vec3(0.0, -0.36, 0.20), floatArrayOf(1.0f, 0.62f, 0.28f, k))
             }
         })
-        return ModelKit.shaded(parts, spec.nozzles.map { it to 0.55 })
+        return ModelKit.shaded(Markings.paint(parts, Markings.fighter()), spec.nozzles.map { it to 0.55 })
     }
 
     /**
