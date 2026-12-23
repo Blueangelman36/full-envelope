@@ -91,6 +91,21 @@ data class Quat(val w: Double, val x: Double, val y: Double, val z: Double) {
     companion object {
         val IDENTITY = Quat(1.0, 0.0, 0.0, 0.0)
 
+        /** The attitude whose body axes point along [x], [y] and [z] (unit vectors, square to each other). */
+        fun fromAxes(x: Vec3, y: Vec3, z: Vec3): Quat {
+            // Whichever part is largest is found first, so that nothing is divided by a small number.
+            val w4 = 1 + x.x + y.y + z.z
+            val x4 = 1 + x.x - y.y - z.z
+            val y4 = 1 - x.x + y.y - z.z
+            val z4 = 1 - x.x - y.y + z.z
+            return when (maxOf(w4, x4, y4, z4)) {
+                w4 -> Quat(w4, y.z - z.y, z.x - x.z, x.y - y.x)
+                x4 -> Quat(y.z - z.y, x4, x.y + y.x, z.x + x.z)
+                y4 -> Quat(z.x - x.z, x.y + y.x, y4, y.z + z.y)
+                else -> Quat(x.y - y.x, z.x + x.z, y.z + z.y, z4)
+            }.normalized()
+        }
+
         fun fromEuler(roll: Double, pitch: Double, yaw: Double): Quat {
             val cr = cos(roll / 2); val sr = sin(roll / 2)
             val cp = cos(pitch / 2); val sp = sin(pitch / 2)

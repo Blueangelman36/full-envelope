@@ -3,6 +3,7 @@ package jetsim.render
 import jetsim.physics.AircraftSpec
 import jetsim.physics.EngineKind
 import jetsim.physics.Telemetry
+import jetsim.physics.Tracer
 import jetsim.physics.Vec3
 import kotlin.math.abs
 import kotlin.math.pow
@@ -25,14 +26,39 @@ class Trails {
         var head = Vec3.ZERO
     }
 
-    private companion object {
+    companion object {
         /** Points over which a trail's ends fade: 0.3 s of flight. */
-        const val SOFT_POINTS = 6
+        private const val SOFT_POINTS = 6
+        /** How much of a round's flight its streak shows, seconds, and how wide it is drawn: never under two pixels or so. */
+        private const val STREAK_S = 0.03
+        private const val STREAK_M = 0.12
+        private const val STREAK_SHARE = 0.0022
+
+        /** Rounds in flight as short bright streaks, in the same form as [build]. */
+        fun tracers(rounds: List<Tracer>, eye: Vec3, out: FloatArray): Int {
+            var n = 0
+            fun gl(v: Vec3) = Vec3(v.y, -v.z, -v.x)
+            for (r in rounds) {
+                if (n + 30 > out.size) break
+                val head = gl(r.position - eye)
+                val tail = gl(r.position - r.velocity * STREAK_S - eye)
+                val side = ((head - tail) cross tail).normalized() * maxOf(STREAK_M, head.length() * STREAK_SHARE)
+                fun put(v: Vec3, across: Float) {
+                    out[n++] = v.x.toFloat(); out[n++] = v.y.toFloat(); out[n++] = v.z.toFloat()
+                    out[n++] = 1f; out[n++] = across
+                }
+                put(tail + side, 1f); put(tail - side, -1f); put(head - side, -1f)
+                put(tail + side, 1f); put(head - side, -1f); put(head + side, 1f)
+            }
+            return n
+        }
     }
 
     private val contrails = List(4) { Emitter(life = 30.0, startWidth = 0.8, endWidth = 28.0, alpha = 0.55, fadeIn = 0.08) }
     private val vortices = List(2) { Emitter(life = 1.6, startWidth = 0.35, endWidth = 1.6, alpha = 0.5, fadeIn = 0.03) }
-    private val all = contrails + vortices
+    /** From an aircraft shot down. Drawn apart from the others, in its own colour. */
+    private val smoke = listOf(Emitter(life = 9.0, startWidth = 1.2, endWidth = 13.0, alpha = 0.85, fadeIn = 0.03))
+    private val all = contrails + vortices + smoke
     private var lastEmit = -1.0
     private var lastTime = 0.0
 
@@ -41,7 +67,7 @@ class Trails {
         lastEmit = -1.0
     }
 
-    fun update(t: Telemetry, spec: AircraftSpec) {
+    fun update(t: Telemetry, spec: AircraftSpec, burning: Boolean = false) {
         // The clock going backwards means the flight was restarted.
         if (t.timeS < lastTime) clear()
         lastTime = t.timeS
@@ -64,6 +90,7 @@ class Trails {
             val tip = spec.wingtip
             emit(vortices[i], t.position + t.attitude.rotate(Vec3(tip.x, side * tip.y, tip.z)), vortexOn, t.timeS, drop)
         }
+        emit(smoke[0], t.position, burning, t.timeS, drop)
     }
 
     private fun emit(e: Emitter, pos: Vec3, on: Boolean, time: Double, drop: Boolean) {
@@ -85,10 +112,15 @@ class Trails {
      * Fills [out] with ribbon triangles in camera-relative GL coordinates, 5 floats a
      * vertex (position, opacity, across -1..1). Returns the number of floats written.
      */
-    fun build(eye: Vec3, now: Double, out: FloatArray): Int {
+    fun build(eye: Vec3, now: Double, out: FloatArray): Int = ribbons(contrails + vortices, eye, now, out)
+
+    /** The same for the smoke. */
+    fun buildSmoke(eye: Vec3, now: Double, out: FloatArray): Int = ribbons(smoke, eye, now, out)
+
+    private fun ribbons(from: List<Emitter>, eye: Vec3, now: Double, out: FloatArray): Int {
         var n = 0
         fun gl(v: Vec3) = Vec3(v.y, -v.z, -v.x)
-        for (e in all) {
+        for (e in from) {
             var prev: Point? = null
             // The last stretch runs to where the aircraft is now, or the trail would lag up to
             // 50 ms behind it (15 m at 600 knots) and jump forward at each new point.

@@ -857,12 +857,13 @@ void main() {
     const val TRAIL_FS = HEAD + ATMOS_GLSL + """
 in vec2 vAlphaAcross;
 in vec3 vRel;
+uniform vec3 uColour; // of the trail: white for vapour, dark for smoke, amber for tracer
 out vec4 frag;
 void main() {
     float across = vAlphaAcross.y;
     float a = vAlphaAcross.x * (1.0 - across * across);
     float fog = fogAmount(vRel);
-    vec3 col = mix(vec3(0.97, 0.98, 1.0), fogColor(normalize(vRel)), fog);
+    vec3 col = mix(uColour, fogColor(normalize(vRel)), fog);
     frag = vec4(col, a * (1.0 - 0.7 * fog));
 }
 """

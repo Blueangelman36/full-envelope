@@ -108,7 +108,7 @@ class SceneryTest {
         val planes = Meshes.PARKED.map { (id, north, east) ->
             val spec = Aircraft.byId(id)
             val (z, attitude) = AircraftModels.stance(spec)
-            val b = box(id, points(AircraftModels.parked(AircraftModels.build(spec))).map { Vec3(north, east, z) + attitude.rotate(it) })
+            val b = box(id, points(AircraftModels.solid(AircraftModels.build(spec), wheels = true)).map { Vec3(north, east, z) + attitude.rotate(it) })
             println("$id parked: north %.1f to %.1f, east %.1f to %.1f, lowest %.3f m".format(b.lo.x, b.hi.x, b.lo.y, b.hi.y, b.hi.z))
             assertEquals("$id: its wheels are not on the ground", 0.0, b.hi.z, 0.06)
             assertTrue("$id sticks out over the taxiway", b.lo.y > 101)

@@ -51,13 +51,14 @@ object AircraftModels {
         return main.x * sin(pitch) - main.z * cos(pitch) to Quat.fromEuler(0.0, pitch, -PI / 2)
     }
 
-    /** [model] standing with its wheels down, as one mesh that doesn't move. */
-    fun parked(model: AircraftModel): FloatArray {
+    /** [model] as one mesh whose parts don't move, for aircraft parked or passing: with its wheels down, or up. */
+    fun solid(model: AircraftModel, wheels: Boolean): FloatArray {
         val out = MeshBuilder()
         for (p in model.parts) {
             if (p.kind in setOf(PartKind.NOZZLE_GLOW, PartKind.STROBES, PartKind.PYLON, PartKind.COCKPIT)) continue
-            // The gear doors hang open; everything else is as it was built.
-            val angle = if (p.kind == PartKind.NOSE_DOOR || p.kind == PartKind.MAIN_DOOR) p.travel else 0.0
+            if (!wheels && (p.kind == PartKind.NOSE_GEAR || p.kind == PartKind.MAIN_GEAR)) continue
+            // With the wheels down the doors hang open; everything else is as it was built.
+            val angle = if (wheels && (p.kind == PartKind.NOSE_DOOR || p.kind == PartKind.MAIN_DOOR)) p.travel else 0.0
             val turn = p.axis.normalized() * sin(angle / 2)
             val q = Quat(cos(angle / 2), turn.x, turn.y, turn.z)
             for (i in p.mesh.indices step 10) {

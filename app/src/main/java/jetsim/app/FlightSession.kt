@@ -1,11 +1,15 @@
 package jetsim.app
 
 import jetsim.physics.Aircraft
+import jetsim.physics.ChallengeKind
+import jetsim.physics.ChallengeState
 import jetsim.physics.FlightSim
 import jetsim.physics.PilotInput
 import jetsim.physics.StartPoint
 import jetsim.physics.Telemetry
+import jetsim.physics.World
 import jetsim.render.AirportSight
+import jetsim.render.SkySight
 import java.util.concurrent.ConcurrentLinkedQueue
 
 /** Camera views, in the order the VIEW button cycles through them. */
@@ -30,6 +34,8 @@ sealed interface Command {
     data object ToggleGear : Command
     /** Lets the rocket plane go from under the bomber's wing; whoever was flying is then in the rocket plane. */
     data object Drop : Command
+    /** Begins a challenge, in the fighter. [Reset] and [SelectAircraft] end it. */
+    data class StartChallenge(val kind: ChallengeKind) : Command
 }
 
 /**
@@ -39,9 +45,12 @@ sealed interface Command {
  * snapshot. Kept in an object so it outlives the activity being recreated.
  */
 object FlightSession {
-    /** Replaced only by the GL thread (on [Command.SelectAircraft] and [Command.Drop]), or before it starts. */
+    /** Replaced only by the GL thread (on [Command.SelectAircraft], [Command.Drop] and [Command.StartChallenge]), or before it starts. */
     @Volatile var sim = FlightSim(Aircraft.stealthFighter)
     val commands = ConcurrentLinkedQueue<Command>()
+
+    /** The other aircraft and the challenge. The GL thread's alone; the HUD reads [challenge] and [sky]. */
+    val world = World()
 
     @Volatile var telemetry: Telemetry = sim.telemetry()
     @Volatile var input = PilotInput(brakes = true)
@@ -59,6 +68,12 @@ object FlightSession {
 
     /** Where the airfield is, and where it is in the picture; null when the marker is off. */
     @Volatile var airport: AirportSight? = null
+
+    /** The challenge being flown, as it stands; null when just flying. */
+    @Volatile var challenge: ChallengeState? = null
+
+    /** Where the other aircraft and the next ring are in the picture; null when there are none. */
+    @Volatile var sky: SkySight? = null
 
     /** Frames drawn per second, measured by the GL thread over the last half second. */
     @Volatile var frameRate = 0.0

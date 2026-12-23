@@ -167,6 +167,24 @@ class Part(
 
 object Meshes {
     /**
+     * A ring to fly through, [radius] metres to its inside, facing along x. Its colour is a light
+     * (gloss below zero), so it shows as well at dusk as at midday.
+     */
+    fun ring(radius: Double, colour: FloatArray): FloatArray {
+        val m = MeshBuilder()
+        val round = 48
+        val thick = 6
+        val half = 3.5
+        fun out(s: Int): Vec3 { val a = 2 * PI * s / round; return Vec3(0.0, cos(a), sin(a)) }
+        fun face(s: Int, k: Int): Vec3 { val b = 2 * PI * k / thick; return out(s) * cos(b) + Vec3(sin(b), 0.0, 0.0) }
+        fun at(s: Int, k: Int) = out(s) * (radius + half) + face(s, k) * half
+        for (s in 0 until round) for (k in 0 until thick) {
+            m.quadN(at(s, k), face(s, k), at(s + 1, k), face(s + 1, k), at(s + 1, k + 1), face(s + 1, k + 1), at(s, k + 1), face(s, k + 1), colour)
+        }
+        return m.build()
+    }
+
+    /**
      * The afterburner plume, one unit long, pointing back along -x: rings whose radius and
      * brightness pulse four times along its length (shock diamonds). The fourth colour
      * channel is opacity here, fading to nothing at the tail. Colours and normals are per

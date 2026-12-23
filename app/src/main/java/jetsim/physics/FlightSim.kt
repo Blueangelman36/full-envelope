@@ -17,6 +17,8 @@ data class PilotInput(
     val speedBrake: Boolean = false,
     /** Flap lever: 0 up, 0.5 take-off, 1 landing. */
     val flaps: Double = 0.0,
+    /** The gun, which only does anything in a dogfight ([Dogfight]). */
+    val fire: Boolean = false,
 ) {
     companion object {
         const val AFTERBURNER_START = 0.85
@@ -429,9 +431,10 @@ class FlightSim(val spec: AircraftSpec) {
         lastSpecificForceBody = attitude.inverseRotate(Vec3(0.0, 0.0, -G))
     }
 
-    /** Puts the aircraft somewhere in flight, gear up, engines at [throttle]. For tests. */
-    fun place(position: Vec3, velocity: Vec3, attitude: Quat, throttle: Double) {
+    /** Puts the aircraft somewhere in flight, gear up, engines at [throttle], [fuelShare] of its fuel left. */
+    fun place(position: Vec3, velocity: Vec3, attitude: Quat, throttle: Double, fuelShare: Double = 1.0) {
         reset(StartPoint.AIR_LOW)
+        fuelKg = spec.fuelCapacityKg * fuelShare
         this.position = position
         this.velocity = velocity
         this.attitude = attitude
@@ -736,6 +739,11 @@ class FlightSim(val spec: AircraftSpec) {
 
         wheelsLoaded = loaded
         return Pair(force, moment)
+    }
+
+    /** Ends the flight from outside it: shot down, or run into. */
+    fun wreck(reason: String) {
+        if (!crashed) crash(reason)
     }
 
     private fun crash(reason: String) {

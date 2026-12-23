@@ -4,7 +4,6 @@ import jetsim.physics.FlightSim
 import jetsim.physics.Vec3
 import kotlin.math.atan2
 import kotlin.math.sqrt
-import kotlin.math.tan
 
 /**
  * Where the airfield is, for the HUD's marker: how far off, which way, and where its runway
@@ -33,19 +32,15 @@ class AirportSight(
         /** The airfield as an aircraft at [aircraft] has it, seen from [eye] along [forward]. */
         fun from(aircraft: Vec3, eye: Vec3, forward: Vec3, up: Vec3, fovDeg: Double, aspect: Double): AirportSight {
             val way = CENTRE - aircraft
-            val f = forward.normalized()
-            val right = (f cross up).normalized()
-            val top = right cross f
-            val slope = tan(Math.toRadians(fovDeg / 2))
+            val picture = Picture(eye, forward, up, fovDeg, aspect)
             val out = FloatArray(8)
             var ahead = true
             for ((i, c) in CORNERS.withIndex()) {
                 var d = c - eye
                 d = Vec3(d.x, d.y, d.z + (d.x * d.x + d.y * d.y) / EARTH_DIAMETER)
-                val along = d dot f
-                if (along < 1.0) { ahead = false; break }
-                out[2 * i] = ((d dot right) / (along * slope * aspect)).toFloat()
-                out[2 * i + 1] = ((d dot top) / (along * slope)).toFloat()
+                if (picture.along(d) < 1.0) { ahead = false; break }
+                out[2 * i] = picture.x(d)
+                out[2 * i + 1] = picture.y(d)
             }
             return AirportSight(
                 sqrt(way.x * way.x + way.y * way.y),

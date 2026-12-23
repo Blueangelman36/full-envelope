@@ -13,7 +13,8 @@ class.
 model with moving parts: a stealth fighter, a swing-wing bomber, a flying-wing bomber, a
 Mach 3 reconnaissance jet, a Mach 3 bomber with folding wingtips, a heavy bomber and a rocket
 plane that drops from under the heavy bomber's wing and reaches the edge of space. An airfield in farmland, with hills, lakes and a mountain range; tilt or
-touch controls, a HUD, five camera views you can move; a settings page; and the app tells
+touch controls, a HUD, five camera views you can move; two challenges (a mountain course
+and a dogfight); other aircraft in the sky if you want them; a settings page; and the app tells
 you when a new version is out. See [the plan](#plan).
 
 ## Install it (easiest way)
@@ -120,6 +121,33 @@ You fall away with the engine off. Open the throttle once you are clear; the roc
 in the first second. The bomber flies straight on for five seconds, then turns left for home.
 The older **Drop launch** start, with no bomber in sight, is still there.
 
+### Challenges (MENU → Challenges)
+
+Both are flown in the stealth fighter, whichever aircraft you had, and start in the air. The menu
+keeps your best time for each on the phone. While one is running, **MENU** offers **Start it
+again** and **Leave the challenge**, which puts you back in your own aircraft.
+
+- **Mountain run**: 16 rings, each 240 m across, through the valleys to the north-east. Fly
+  through them in order: the next is orange, the two after it are pale, and an arrow points to
+  the next one when it is out of the picture. The clock starts at the first ring; each ring you
+  miss adds 10 seconds.
+- **Dogfight**: three opponents, one after another, each turning harder than the last. An orange
+  square marks the opponent, or an arrow points to it. Closer than about 2 km a small circle shows where to
+  aim: put the cross on it, and hold **FIRE** when it turns red. The bars at the top left are how much is left of each of
+  you. **ON YOUR TAIL** means turn, now; **TAKING HITS** means you didn't. **FIRE** is at the
+  bottom right, or beside the throttle with the touch stick.
+
+### Other aircraft (MENU → Other aircraft)
+
+Tap it to choose; it is kept between launches. Small pale arrows mark those within 5 miles.
+
+- **near the airport**: five fly circuits either side of the runway and above it. The two lowest
+  come past at 430 ft with their wheels down. None crosses the runway or the way in to it.
+- **around you**: five go about near you, mostly ahead, at about your height and speed, wherever
+  you are. None can keep up with the Mach 3 jets or the rocket plane.
+
+They keep out of your way, but you can fly into one, and that is a crash. They are away during a challenge.
+
 On a jet without afterburner the top of the throttle reads **MAX**. **OVERSPEED** flashes
 past the aircraft's top Mach number, or past the airspeed its airframe is built for low down; buttons for things an aircraft doesn't have (flaps on the
 flying wing, a speed brake on the Mach 3 jet) are not shown.
@@ -136,7 +164,7 @@ Tap a setting to change it; each is kept between launches.
 | Graphics | High, Medium, Low | Medium and Low draw the 3D picture at 80% and 60% resolution (Low also draws fewer distant clouds, and leaves out the shadows an aircraft casts on itself). The HUD stays sharp. Try them if the picture stutters. |
 | Time of day | midday, evening, dusk, dawn | Where the sun is, and the colour of the light, sky and clouds. |
 | Units | knots and feet, km/h and metres | Speeds and heights on the HUD. Fuel is always kg. |
-| Airport marker | on, off | Shows where the airport is: its distance, which way to turn, and the runway outlined in the picture. |
+| Airport marker | on, off | Shows where the airport is: its distance, which way to turn, and the runway outlined in the picture. Hidden during a challenge. |
 | Frame rate | shown, hidden | Frames per second, top left. Useful when reporting how it runs. |
 | Update check at start | on, off | Whether the app asks GitHub for a newer version when it opens. |
 | Check for updates now | | Asks straight away. |
@@ -161,6 +189,9 @@ Tap a setting to change it; each is kept between launches.
   the airfield, rolling hills, lakes, and mountains up to about 3,300 m from 30 km out
   (always a range to the north-east). The flight model lands and crashes on it; the
   renderer draws the very same function on the GPU.
+- **Other aircraft and challenges** (`physics/Flyer.kt`, `Traffic.kt`, `Challenge.kt`): the others
+  are simpler than yours, points that bank and then pull within a g limit, lose speed in hard
+  turns and look 26 seconds ahead for mountains. Yours is always the full flight model.
 - **Graphics** (`jetsim/render`): OpenGL ES 3. Everything is drawn relative to the camera
   in double precision, so nothing jitters far from the runway.
   - Terrain: 12 nested grids around the camera, each twice as coarse as the last, out to
@@ -248,7 +279,12 @@ its engines (0.17 m to spare each side), falls at least 8 m clear in two seconds
 held any way, lights only after the drop, and starts at the bomber's place and speed when
 dropped from the bomber's cockpit; the bomber holds 45,000 ft with it and turns for home
 without it. `AirportSightTest` checks that the airport marker sits on the runway in the
-picture and gives the right bearing. The 3D models are checked too:
+picture and gives the right bearing. `TrafficTest` watches the traffic for 15 minutes at the
+airport (never nearer than 280 m to the runway's line, never under 130 m) and 8 minutes around
+you in five kinds of flight. `ChallengeTest` flies both challenges in the real flight model with a
+scripted pilot: the mountain run without missing a ring (160 s at 190 m/s, 141 s at 225 m/s), and
+the dogfight to a win (about 5 minutes); flying straight on in the dogfight gets you shot down.
+`SkySightTest` checks the marks on the HUD, the rings and the shots. The 3D models are checked too:
 the wheels of every model reach exactly where its flight model puts them, and nothing else
 hangs lower; the points that scrape or crash follow the model's outline to 0.45 m; the front
 wheels carry the right share of the weight, and the tail clears the runway at the take-off
@@ -264,6 +300,12 @@ everything moved, and from the cockpit; CI keeps the pictures with each run as
 
 ## What is not verified
 
+- **The challenges and other aircraft of 2026-12-23 have not been on a phone.** They were
+  checked by the tests and in pictures of the game's own renderer and HUD on a PC. How hard they
+  are for a person tilting a phone is a guess: the pilot that flew them is a script. Also not
+  tried: whether **FIRE** is easy to reach in the hand. On that laptop, traffic around you takes 0.4 to 1 ms a
+  frame, and at the airport no more than the runs vary by. Turning traffic on makes four more
+  shapes, one a frame, so the picture may catch for a moment on a phone.
 - **The markings of 2026-12-23 have not been on a phone.** They were checked by the tests and in
   pictures of all seven aircraft from both sides, above and below. Where each goes follows
   photos where one showed it; the rest (some sizes, the tail numbers and codes, the spy plane's
@@ -354,8 +396,8 @@ gradle testDebugUnitTest assembleDebug
 app/src/main/java/jetsim/physics   flight model (pure Kotlin, unit-tested)
 app/src/main/java/jetsim/render    OpenGL ES renderer, meshes, shaders
 app/src/main/java/jetsim/app       activity, HUD and controls, tilt input
-app/src/test/java/jetsim/physics   atmosphere, aerodynamics and handling tests, every aircraft; the wing drop
-app/src/test/java/jetsim/render    3D models against the flight models; light and ground; trails; software-drawn previews; the airport marker
+app/src/test/java/jetsim/physics   atmosphere, aerodynamics and handling tests, every aircraft; the wing drop; traffic and challenges
+app/src/test/java/jetsim/render    3D models against the flight models; light and ground; trails; software-drawn previews; the HUD's marks
 release-kit.properties             app name and permanent application id
 tools/make-signing-key.ps1         one-time signing key setup
 .github/workflows/build.yml        test, build, sign, publish

@@ -9,12 +9,17 @@ import jetsim.app.FlightSession
 import jetsim.app.Graphics
 import jetsim.physics.Aircraft
 import jetsim.physics.AircraftSpec
-import jetsim.physics.LaunchMate
+import jetsim.physics.ChallengeState
 import jetsim.physics.EngineKind
 import jetsim.physics.FlightSim
+import jetsim.physics.Flyer
+import jetsim.physics.LaunchMate
+import jetsim.physics.MountainRun
+import jetsim.physics.OtherAircraft
 import jetsim.physics.Quat
 import jetsim.physics.Telemetry
 import jetsim.physics.Terrain
+import jetsim.physics.Traffic
 import jetsim.physics.Vec3
 import jetsim.physics.smoothstep
 import javax.microedition.khronos.egl.EGLConfig
@@ -77,6 +82,13 @@ class SceneRenderer : GLSurfaceView.Renderer {
         private val APRON = Vec3(900.0, 120.0, 0.0)
         /** Beyond this the parked aircraft are only a few dots each, and not drawn (metres). */
         private const val PARKED_REACH = 6000.0
+        /** Beyond this another aircraft in flight is under a pixel, and not drawn (metres). */
+        private const val PASSING_REACH = 25000.0
+
+        private val VAPOUR = floatArrayOf(0.97f, 0.98f, 1.0f)
+        private val SMOKE = floatArrayOf(0.16f, 0.15f, 0.15f)
+        private val YOUR_TRACER = floatArrayOf(1.0f, 0.86f, 0.45f)
+        private val THEIR_TRACER = floatArrayOf(1.0f, 0.36f, 0.22f)
     }
 
     private var skyProgram = 0
@@ -99,6 +111,11 @@ class SceneRenderer : GLSurfaceView.Renderer {
     private lateinit var buildingsMesh: Gl.Mesh
     /** The kinds of aircraft in [Meshes.PARKED], the mesh, its paint, and its place on its wheels. */
     private val parked = HashMap<String, Parked>()
+    /** Aircraft of the traffic, one mesh each: by [AircraftSpec.id] and whether the wheels are down. */
+    private val passing = HashMap<Pair<String, Boolean>, Passing>()
+    private class Passing(val mesh: Gl.Mesh, val lights: Gl.Mesh?, val skin: SkinStyle, val radius: Double)
+    private lateinit var nextRingMesh: Gl.Mesh
+    private lateinit var ringMesh: Gl.Mesh
     private class Parked(val mesh: Gl.Mesh, val skin: SkinStyle, val radius: Double, val height: Double, val attitude: Quat)
     /** Everything in the scenery mesh is within this of [SCENERY_CENTRE]. */
     private var sceneryRadius = 0.0
@@ -117,6 +134,9 @@ class SceneRenderer : GLSurfaceView.Renderer {
     private var trails = Trails()
     /** The bomber's, once you have left it in the rocket plane. */
     private var companionTrails = Trails()
+    /** The opponent's in a dogfight, and which opponent they belong to. */
+    private val foeTrails = Trails()
+    private var foeRound = -1
     private val trailData = FloatArray(TRAIL_FLOATS)
 
     private val proj = FloatArray(16)
@@ -171,7 +191,10 @@ class SceneRenderer : GLSurfaceView.Renderer {
         val scenery = Meshes.scenery()
         sceneryMesh = Gl.Mesh(scenery, lit)
         buildingsMesh = Gl.Mesh(Meshes.buildings(), lit)
+        nextRingMesh = Gl.Mesh(Meshes.ring(MountainRun.RADIUS_M, floatArrayOf(1.0f, 0.72f, 0.16f, -1f)), lit)
+        ringMesh = Gl.Mesh(Meshes.ring(MountainRun.RADIUS_M, floatArrayOf(0.80f, 0.90f, 1.0f, -1f)), lit)
         parked.clear()
+        passing.clear()
         sceneryRadius = (scenery.indices step 10).maxOf { (Vec3(scenery[it].toDouble(), scenery[it + 1].toDouble(), scenery[it + 2].toDouble()) - SCENERY_CENTRE).length() }
         val clouds = Meshes.cloudTile()
         cloudMesh = Gl.IndexedMesh(clouds, intArrayOf(3, 2, 3, 3), Meshes.cloudOrders(clouds))
@@ -215,14 +238,22 @@ class SceneRenderer : GLSurfaceView.Renderer {
             when (val c = FlightSession.commands.poll() ?: break) {
                 is Command.Reset -> {
                     FlightSession.sim.reset(c.start)
+                    FlightSession.world.clear(FlightSession.sim)
                     restarted()
                 }
                 is Command.SelectAircraft -> {
                     val spec = Aircraft.byId(c.id)
                     if (spec.id != FlightSession.sim.spec.id) {
                         FlightSession.sim = FlightSim(spec).also { it.reset(c.start ?: spec.starts.first()) }
+                        FlightSession.world.clear(FlightSession.sim)
                         restarted()
                     }
+                }
+                is Command.StartChallenge -> {
+                    val spec = Aircraft.stealthFighter
+                    if (FlightSession.sim.spec.id != spec.id) FlightSession.sim = FlightSim(spec)
+                    FlightSession.world.start(c.kind, FlightSession.sim)
+                    restarted()
                 }
                 Command.ToggleGear -> FlightSession.sim.toggleGear()
                 Command.Drop -> {
@@ -239,13 +270,26 @@ class SceneRenderer : GLSurfaceView.Renderer {
         val sim = FlightSession.sim
         sim.setInput(FlightSession.input)
         if (!FlightSession.paused) sim.advance(dt)
+        val world = FlightSession.world
+        val mode = FlightSession.settings.traffic
+        world.step(sim, mode)
         val t = sim.telemetry()
         FlightSession.telemetry = t
+        val challenge = world.challenge?.state()
+        FlightSession.challenge = challenge
+        // One a frame, from when the traffic is turned on in the menu: making them all at once would be a long stop.
+        Traffic.kinds(mode).firstOrNull { it !in passing }?.let { passing[it] = pass(it.first, it.second) }
         trails.update(t, sim.spec)
         val other = t.companion?.let { cruising(t, it) }
         if (other != null) companionTrails.update(other, t.companion.spec)
 
-        draw(t, other, dt)
+        val others = challenge?.let { listOfNotNull(it.opponent) } ?: world.others()
+        val foe = others.firstOrNull { !it.traffic }
+        if (challenge?.round != foeRound) { foeTrails.clear(); foeRound = challenge?.round ?: -1 }
+        val foeNow = foe?.let { flying(t, it.position, it.attitude, it.velocity, it.load, if (it.falling) 1.0 else it.afterburner) }
+        if (foeNow != null) foeTrails.update(foeNow, foe.spec, foe.falling)
+
+        draw(t, other, others, challenge, foeNow, dt)
     }
 
     private fun modelOf(spec: AircraftSpec) = models.getOrPut(spec.id) {
@@ -258,7 +302,26 @@ class SceneRenderer : GLSurfaceView.Renderer {
         val spec = Aircraft.byId(id)
         val shape = modelOf(spec).first
         val stance = AircraftModels.stance(spec)
-        return Parked(Gl.Mesh(AircraftModels.parked(shape), intArrayOf(3, 3, 4)), shape.skin, shape.radius, stance.first, stance.second)
+        return Parked(Gl.Mesh(AircraftModels.solid(shape, wheels = true), intArrayOf(3, 3, 4)), shape.skin, shape.radius, stance.first, stance.second)
+    }
+
+    private fun pass(id: String, wheels: Boolean): Passing {
+        val lit = intArrayOf(3, 3, 4)
+        val shape = models[id]?.first ?: AircraftModels.build(Aircraft.byId(id))
+        val lights = shape.parts.filter { it.kind == PartKind.STROBES && it.mesh.isNotEmpty() }.map { it.mesh }
+        return Passing(Gl.Mesh(AircraftModels.solid(shape, wheels), lit), if (lights.isEmpty()) null else Gl.Mesh(lights.reduce { a, b -> a + b }, lit), shape.skin, shape.radius)
+    }
+
+    /** Runs [each] for the traffic that can be seen, with the model matrix set for it. */
+    private fun forPassing(others: List<OtherAircraft>, eye: Vec3, cam: Camera, each: (OtherAircraft, Passing) -> Unit) {
+        for (o in others) {
+            if (!o.traffic) continue
+            val p = passing[o.spec.id to o.gearDown] ?: continue
+            val at = o.position - eye
+            if (at.length() > PASSING_REACH || !visible(at, p.radius, cam)) continue
+            worldModel(at, o.attitude)
+            each(o, p)
+        }
     }
 
     /** Runs [each] for the parked aircraft that can be seen, with the model matrix set for it. */
@@ -273,11 +336,15 @@ class SceneRenderer : GLSurfaceView.Renderer {
         }
     }
 
-    /** The other aircraft of a wing drop as a snapshot to draw: gear and flaps up, controls centred, engines at cruise. */
-    private fun cruising(t: Telemetry, c: LaunchMate) = t.copy(
-        position = c.position, attitude = c.attitude, velocity = c.velocity, altitudeFt = -c.position.z * 3.28084,
+    /** The other aircraft of a wing drop, with its engines at cruise. */
+    private fun cruising(t: Telemetry, c: LaunchMate) = flying(t, c.position, c.attitude, c.velocity, 1.0, 0.0)
+
+    /** An aircraft that isn't simulated, as a snapshot to draw: gear and flaps up, controls centred. */
+    private fun flying(t: Telemetry, position: Vec3, attitude: Quat, velocity: Vec3, load: Double, burner: Double) = t.copy(
+        position = position, attitude = attitude, velocity = velocity, altitudeFt = -position.z * 3.28084,
         gearDown = false, gearPosition = 0.0, flapPosition = 0.0, speedBrakePosition = 0.0, strutCompressionM = emptyList(), wingSweep = 0.0,
-        elevatorRad = 0.0, aileronRad = 0.0, rudderRad = 0.0, alphaDeg = 0.0, loadFactor = 1.0, afterburner = 0.0, thrustN = 1.0,
+        elevatorRad = 0.0, aileronRad = 0.0, rudderRad = 0.0, alphaDeg = 3.0 * (load - 1), loadFactor = load, afterburner = burner, thrustN = 1.0,
+        trueKt = velocity.length() * 1.943844, onGround = false, crashed = false,
     )
 
     private fun restarted() {
@@ -285,6 +352,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
         flybyEye = null
         trails.clear()
         companionTrails.clear()
+        foeTrails.clear()
         pairView = if (FlightSession.sim.canDrop) 1.0 else 0.0
         FlightSession.resetCount++
     }
@@ -406,7 +474,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
         return 1.0 - 0.8 * shade * (1.0 - smoothstep(1500.0, 2100.0, height))
     }
 
-    private fun draw(t: Telemetry, other: Telemetry?, dt: Double) {
+    private fun draw(t: Telemetry, other: Telemetry?, others: List<OtherAircraft>, challenge: ChallengeState?, foeNow: Telemetry?, dt: Double) {
         light = FlightSession.settings.timeOfDay.light
         val cameraView = FlightSession.view
         val cam = camera(t, dt)
@@ -419,6 +487,8 @@ class SceneRenderer : GLSurfaceView.Renderer {
         setAtmosphere(altitude)
         FlightSession.airport = if (!FlightSession.settings.showAirport) null
         else AirportSight.from(t.position, eye, cam.forward, cam.up, cam.fovDeg.toDouble(), width.toDouble() / height)
+
+        FlightSession.sky = SkySight.from(t.position, t.attitude.rotate(Vec3.X), others, challenge, Picture(eye, cam.forward, cam.up, cam.fovDeg.toDouble(), width.toDouble() / height))
 
         // Out to the horizon, which is over 1,000 km away from a rocket plane's peak.
         val reach = max(MIN_REACH, 1.15 * sqrt(2 * EARTH_RADIUS * max(altitude, 0.0)))
@@ -437,6 +507,8 @@ class SceneRenderer : GLSurfaceView.Renderer {
         val companion = t.companion
         val mate = if (other == null || companion == null || (other.position - eye).length() > COMPANION_REACH) null else craft(companion.spec, other)
         val airLaunch = companion != null
+        val opponent = others.firstOrNull { !it.traffic }
+        val foe = if (opponent == null || foeNow == null || (foeNow.position - eye).length() > PASSING_REACH) null else craft(opponent.spec, foeNow)
         val inCockpit = cameraView == CameraView.COCKPIT
         val shadowTexel = drawShadowMap(own, mate?.takeIf { companion?.attached == true }, inCockpit)
 
@@ -488,6 +560,13 @@ class SceneRenderer : GLSurfaceView.Renderer {
                 setMatrices(shadowProgram)
                 buildingsMesh.draw()
                 forParked(eye, cam) { setMatrices(shadowProgram); it.mesh.draw() }
+                // Low traffic goes past beside the runway, over the same flat ground.
+                val low = others.filter { it.traffic && -it.position.z < 300 && Terrain.height(it.position.y, it.position.x) == 0.0 }
+                forPassing(low, eye, cam) { o, p ->
+                    GLES30.glUniform1f(loc(shadowProgram, "uAlpha"), (0.5 * (1 + o.position.z / 300) * (sunThroughClouds(o.position) * 1.25 - 0.25).coerceIn(0.0, 1.0)).toFloat())
+                    setMatrices(shadowProgram)
+                    p.mesh.draw()
+                }
             }
             GLES30.glUniform1f(loc(shadowProgram, "uPlaneY"), (t.groundHeightM - altitude).toFloat())
             GLES30.glUniform1f(loc(shadowProgram, "uAlpha"), (0.5 * (1 - agl / 300) * (sunOnJet * 1.25 - 0.25).coerceIn(0.0, 1.0)).toFloat())
@@ -520,6 +599,18 @@ class SceneRenderer : GLSurfaceView.Renderer {
             if (nearField) buildingsMesh.draw()
         }
 
+        challenge?.gates?.let { gates ->
+            // The next, and two more to see where it goes from there; far to near makes no difference to solid things.
+            for ((i, g) in gates.take(3).withIndex()) {
+                val at = g.position - eye
+                if (!visible(at, MountainRun.RADIUS_M + 10.0, cam)) continue
+                val down = -Flyer.level(g.way)
+                worldModel(at, Quat.fromAxes(g.way, down cross g.way, down))
+                setMatrices(litProgram)
+                (if (i == 0) nextRingMesh else ringMesh).draw()
+            }
+        }
+
         val strobeOn = (t.timeS % 1.3).let { it < 0.06 || (it > 0.16 && it < 0.22) } && !t.crashed
         GLES30.glUniform1i(loc(litProgram, "uDetail"), 1)
         fun paint(skin: SkinStyle) {
@@ -527,10 +618,16 @@ class SceneRenderer : GLSurfaceView.Renderer {
             GLES30.glUniform1f(loc(litProgram, "uTwoGreys"), if (skin.twoGreys) 1f else 0f)
         }
         forParked(eye, cam) { paint(it.skin); setMatrices(litProgram); it.mesh.draw() }
+        forPassing(others, eye, cam) { _, p ->
+            paint(p.skin)
+            setMatrices(litProgram)
+            p.mesh.draw()
+            if (strobeOn) p.lights?.draw()
+        }
         // The aircraft dims as it flies under a cloud.
         val s = sunOnJet.toFloat()
         GLES30.glUniform3f(loc(litProgram, "uSunCol"), light.sunColour[0] * s, light.sunColour[1] * s, light.sunColour[2] * s)
-        for (c in listOfNotNull(own, mate)) {
+        for (c in listOfNotNull(own, mate, foe)) {
             val inside = inCockpit && c === own
             GLES30.glUniform1f(loc(litProgram, "uShadowTexel"), if (c === own || companion?.attached == true) shadowTexel else 0f)
             paint(c.shape.skin)
@@ -584,34 +681,43 @@ class SceneRenderer : GLSurfaceView.Renderer {
             cloudMesh.draw(facing, Meshes.CLOUD_VIEWS)
         }
 
-        for (tr in if (mate == null) listOf(trails) else listOf(trails, companionTrails)) {
-            val trailFloats = tr.build(eye, t.timeS, trailData)
-            if (trailFloats == 0) continue
-            trailMesh.update(trailData, trailFloats)
+        fun ribbons(floats: Int, colour: FloatArray) {
+            if (floats == 0) return
+            trailMesh.update(trailData, floats)
             GLES30.glUseProgram(trailProgram)
             atmosphere(trailProgram)
+            GLES30.glUniform3fv(loc(trailProgram, "uColour"), 1, colour, 0)
             GLES30.glUniformMatrix4fv(loc(trailProgram, "uViewProj"), 1, false, viewProj, 0)
             trailMesh.draw()
+        }
+        ribbons(trails.build(eye, t.timeS, trailData), VAPOUR)
+        if (mate != null) ribbons(companionTrails.build(eye, t.timeS, trailData), VAPOUR)
+        if (challenge != null) {
+            ribbons(foeTrails.build(eye, t.timeS, trailData), VAPOUR)
+            ribbons(foeTrails.buildSmoke(eye, t.timeS, trailData), SMOKE)
+            ribbons(Trails.tracers(challenge.tracers.filter { it.yours }, eye, trailData), YOUR_TRACER)
+            ribbons(Trails.tracers(challenge.tracers.filter { !it.yours }, eye, trailData), THEIR_TRACER)
         }
 
         GLES30.glUseProgram(litProgram)
         GLES30.glUniform1f(loc(litProgram, "uAlpha"), 1f)
-        for (c in listOfNotNull(own, mate)) if (!inCockpit || c !== own) drawParts(litProgram, c) { it == PartKind.CANOPY }
+        for (c in listOfNotNull(own, mate, foe)) if (!inCockpit || c !== own) drawParts(litProgram, c) { it == PartKind.CANOPY }
 
-        if (t.afterburner > 0.05 && !t.crashed) {
+        for (c in listOfNotNull(own, foe)) if (c.t.afterburner > 0.05 && !c.t.crashed) {
+            val burning = if (c === foe && opponent?.falling == true) 2.5 else 1.0
             GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE)
             GLES30.glUseProgram(litProgram)
             GLES30.glUniform1i(loc(litProgram, "uUnlit"), 1)
-            GLES30.glUniform1f(loc(litProgram, "uAlpha"), t.afterburner.toFloat())
-            drawParts(litProgram, own) { it == PartKind.NOZZLE_GLOW }
-            GLES30.glUniform1f(loc(litProgram, "uAlpha"), (0.35 + 0.65 * t.afterburner).toFloat())
+            GLES30.glUniform1f(loc(litProgram, "uAlpha"), c.t.afterburner.toFloat())
+            drawParts(litProgram, c) { it == PartKind.NOZZLE_GLOW }
+            GLES30.glUniform1f(loc(litProgram, "uAlpha"), (0.35 + 0.65 * c.t.afterburner).toFloat())
             val flicker = 1.0 + 0.06 * sin(t.timeS * 47.0)
             // A rocket's plume balloons out as the air thins.
-            val spread = if (spec.engineKind == EngineKind.ROCKET) 1.0 + 3.0 * smoothstep(15000.0, 60000.0, altitude) else 1.0
-            val length = ((2.0 + 5.0 * t.afterburner) * flicker * own.shape.flameLength * (0.6 + 0.4 * spread)).toFloat()
-            val width = (own.shape.flameWidth * spread).toFloat()
-            if (!inCockpit) for (n in spec.nozzles) {
-                worldModel(rel + t.attitude.rotate(n), t.attitude, length, width)
+            val spread = if (c.spec.engineKind == EngineKind.ROCKET) 1.0 + 3.0 * smoothstep(15000.0, 60000.0, altitude) else 1.0
+            val length = ((2.0 + 5.0 * c.t.afterburner) * flicker * burning * c.shape.flameLength * (0.6 + 0.4 * spread)).toFloat()
+            val width = (c.shape.flameWidth * spread * burning).toFloat()
+            if (!inCockpit || c !== own) for (n in c.spec.nozzles) {
+                worldModel(c.rel + c.t.attitude.rotate(n), c.t.attitude, length, width)
                 setMatrices(litProgram)
                 flameMesh.draw()
             }

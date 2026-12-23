@@ -17,17 +17,27 @@ import android.view.WindowInsets
 import jetsim.physics.AirLaunch
 import jetsim.physics.Aircraft
 import jetsim.physics.AircraftSpec
+import jetsim.physics.Challenge
+import jetsim.physics.ChallengeKind
+import jetsim.physics.ChallengeState
+import jetsim.physics.Dogfight
 import jetsim.physics.EngineKind
 import jetsim.physics.FlightSim
+import jetsim.physics.MountainRun
 import jetsim.physics.PilotInput
 import jetsim.physics.StartPoint
 import jetsim.physics.Telemetry
 import jetsim.render.AirportSight
+import jetsim.render.Mark
 import jetsim.render.SceneRenderer
+import jetsim.render.SkySight
 import kotlin.math.abs
 import kotlin.math.asin
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.floor
+import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -56,7 +66,7 @@ class HudView(
 ) : View(context) {
 
     private enum class Action { GEAR, FLAPS, BRAKE, SPEEDBRAKE, VIEW, DROP, MENU }
-    private enum class Page { MAIN, SETTINGS, AIRCRAFT }
+    private enum class Page { MAIN, SETTINGS, AIRCRAFT, CHALLENGES }
     private class Button(val action: Action, val rect: RectF)
     private class MenuItem(val label: String, val rect: RectF, val onTap: () -> Unit)
     private class Entry(val label: String, val highlight: Boolean = false, val onTap: () -> Unit)
@@ -68,6 +78,7 @@ class HudView(
     private var flaps = StartPoint.RUNWAY.flaps
     private var throttlePointer = -1
     private var stickPointer = -1
+    private var firePointer = -1
     private var stickOriginX = 0f
     private var stickOriginY = 0f
     private var stickX = 0.0
@@ -75,6 +86,14 @@ class HudView(
     private val settings get() = FlightSession.settings
     private var page = Page.MAIN
     private var crashMenuShown = false
+    /**
+     * [FlightSession.resetCount] when a new flight was asked for. Until it changes, what the GL
+     * thread reports is still the old flight, whose crash or finish has been dealt with.
+     */
+    private var asked = -1
+    /** When a challenge was seen to be finished, and how it went, for the menu that follows. */
+    private var finishedAt = 0L
+    private var result = ""
     /** Shows "update available" over the flight once, for a few seconds, when the check finds one. */
     private var updateAnnounced = false
     private var updateBannerUntil = 0L
@@ -118,6 +137,10 @@ class HudView(
     private val amberColor = Color.rgb(255, 192, 64)
     /** The airport marker's own colour, so it is never taken for a flight instrument. */
     private val airportColor = Color.rgb(96, 214, 255)
+    /** The next ring's, the same as the ring itself; the opponent's; and other traffic's. */
+    private val ringColor = Color.rgb(255, 190, 70)
+    private val opponentColor = Color.rgb(255, 120, 96)
+    private val trafficColor = Color.rgb(214, 226, 238)
 
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = hudColor; strokeCap = Paint.Cap.ROUND }
     private val dashed = Paint(line)
@@ -193,10 +216,47 @@ class HudView(
 
     private fun applyStart(start: StartPoint) {
         setControlsFor(FlightSession.sim.spec, start)
+        begin(Command.Reset(start))
+    }
+
+    /** Sends off the command for a new flight, and flies it. */
+    private fun begin(c: Command) {
         tilt.calibrate()
-        FlightSession.commands += Command.Reset(start)
+        asked = FlightSession.resetCount
+        FlightSession.commands += c
         FlightSession.paused = false
         crashMenuShown = false
+        finishedAt = 0L
+        page = Page.MAIN
+    }
+
+    /** Both challenges begin in the air, in the fighter; the aircraft chosen in the menu is kept for afterwards. */
+    private fun startChallenge(kind: ChallengeKind) {
+        throttle = Challenge.START_THROTTLE
+        brakes = false
+        speedBrake = false
+        flaps = 0.0
+        begin(Command.StartChallenge(kind))
+    }
+
+    private fun leaveChallenge() {
+        val spec = Aircraft.byId(settings.aircraft)
+        val start = spec.starts.first()
+        setControlsFor(spec, start)
+        begin(if (spec.id == FlightSession.sim.spec.id) Command.Reset(start) else Command.SelectAircraft(spec.id, start))
+    }
+
+    private val inDogfight get() = FlightSession.challenge?.kind == ChallengeKind.DOGFIGHT
+
+    /**
+     * The FIRE button: under the right thumb when tilting flies the aircraft, and beside the
+     * throttle when the right thumb is on the touch stick.
+     */
+    private fun fireRect(): RectF {
+        val w = unit * 4.4f
+        val top = height * 0.72f
+        val left = if (settings.touchStick) throttleRect.right + unit * 1.4f else width - margin - insetRight - w
+        return RectF(left, top, left + w, top + unit * 4.0f)
     }
 
     /** Switches to another aircraft, at its first start point, and remembers the choice. */
@@ -204,11 +264,7 @@ class HudView(
         change(settings.copy(aircraft = spec.id))
         val start = spec.starts.first()
         setControlsFor(spec, start)
-        tilt.calibrate()
-        FlightSession.commands += Command.SelectAircraft(spec.id, start)
-        FlightSession.paused = false
-        crashMenuShown = false
-        page = Page.MAIN
+        begin(Command.SelectAircraft(spec.id, start))
     }
 
     // ---- Input ------------------------------------------------------------------------
@@ -225,7 +281,7 @@ class HudView(
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> up(e, id)
             MotionEvent.ACTION_CANCEL -> {
-                throttlePointer = -1; stickPointer = -1; stickX = 0.0; stickY = 0.0
+                throttlePointer = -1; stickPointer = -1; firePointer = -1; stickX = 0.0; stickY = 0.0
                 camPointer = -1; camPointer2 = -1
             }
         }
@@ -260,6 +316,10 @@ class HudView(
     private fun down(e: MotionEvent, id: Int, x: Float, y: Float) {
         if (FlightSession.paused) {
             menuItems.firstOrNull { it.rect.contains(x, y) }?.onTap?.invoke()
+            return
+        }
+        if (inDogfight && RectF(fireRect()).apply { inset(-unit * 0.6f, -unit * 0.6f) }.contains(x, y)) {
+            firePointer = id
             return
         }
         val grab = RectF(throttleRect).apply { inset(-unit * 2.0f, -unit) }
@@ -345,6 +405,7 @@ class HudView(
             saveAdjust()
         }
         if (id == throttlePointer) throttlePointer = -1
+        if (id == firePointer) firePointer = -1
         if (id == stickPointer) { stickPointer = -1; stickX = 0.0; stickY = 0.0 }
     }
 
@@ -385,6 +446,7 @@ class HudView(
 
     private fun openMenu() {
         page = Page.MAIN
+        firePointer = -1
         FlightSession.paused = true
     }
 
@@ -421,6 +483,7 @@ class HudView(
             brakes = brakes,
             speedBrake = speedBrake,
             flaps = flaps,
+            fire = firePointer >= 0,
         )
     }
 
@@ -429,11 +492,22 @@ class HudView(
     override fun onDraw(canvas: Canvas) {
         val t = FlightSession.telemetry
         publishInput()
-        if (t.crashed && !crashMenuShown) {
+        val now = System.currentTimeMillis()
+        val old = FlightSession.resetCount == asked
+        val challenge = FlightSession.challenge?.takeUnless { old }
+        if (t.crashed && !old && !crashMenuShown) {
             crashMenuShown = true
             openMenu()
         }
-        val now = System.currentTimeMillis()
+        if (challenge != null && challenge.finished) {
+            if (finishedAt == 0L) {
+                finishedAt = now
+                result = record(challenge)
+            } else if (finishedAt > 0 && now - finishedAt > 2500) {
+                finishedAt = -1L
+                if (!FlightSession.paused) openMenu()
+            }
+        }
         val update = FlightSession.update
         if (update is UpdateStatus.Available && !updateAnnounced) {
             updateAnnounced = true
@@ -449,18 +523,24 @@ class HudView(
 
         // From a fixed camera the pitch ladder lines up with nothing, so a small dial replaces it.
         val fixedCamera = FlightSession.view == CameraView.FLYBY || FlightSession.view == CameraView.TOWER
-        val airport = FlightSession.airport?.takeIf { settings.showAirport && !t.onGround }
+        val airport = FlightSession.airport?.takeIf { settings.showAirport && !t.onGround && challenge == null }
         if (airport != null) drawRunway(canvas, airport)
+        val sky = FlightSession.sky?.takeUnless { old }
+        if (sky != null) drawSky(canvas, sky, challenge)
         if (fixedCamera) drawAttitudeDial(canvas, t) else drawAttitude(canvas, t)
         drawHeading(canvas, t)
         if (airport != null) drawAirportPointer(canvas, t, airport)
         drawSpeedAndAltitude(canvas, t)
-        drawWarnings(canvas, t, if (fixedCamera) DIAL_BOTTOM + 1.8f else WARNINGS_Y)
+        if (challenge != null) drawChallenge(canvas, challenge)
+        drawWarnings(canvas, t, challenge, if (fixedCamera) DIAL_BOTTOM + 1.8f else WARNINGS_Y)
         drawThrottle(canvas, t)
         drawButtons(canvas, t)
         if (settings.touchStick && stickPointer >= 0) drawStick(canvas)
         if (now < hintUntil) drawCameraHint(canvas)
-        if (now < updateBannerUntil && update is UpdateStatus.Available) {
+        if (challenge != null && challenge.message.isNotEmpty()) {
+            label(canvas, challenge.message, width / 2f, height - margin - unit * 1.6f, color = if (challenge.good) ringColor else warnColor,
+                size = baseText * (if (challenge.message.length > 40) 0.8f else 1.15f))
+        } else if (now < updateBannerUntil && update is UpdateStatus.Available) {
             label(canvas, "${update.release.name} is out · MENU to download it", width / 2f, height - margin - unit * 1.6f, color = amberColor, size = baseText * 0.8f)
         }
         if (t.canDrop && now >= updateBannerUntil) {
@@ -542,6 +622,10 @@ class HudView(
             seg(canvas, cx + gap, horizonY, cx + half * 2.4f, horizonY)
             canvas.restore()
         }
+
+        // In a dogfight seen from outside, the gun's cross is where the nose points on the picture
+        // itself, a little higher than this: two of them would only confuse.
+        if (inDogfight && !inside) return
 
         // Boresight: where the nose points.
         val w = unit * 0.9f
@@ -640,7 +724,7 @@ class HudView(
     }
 
     /** A solid arrowhead with its point at ([x], [y]), turned [turnDeg] clockwise from pointing down. */
-    private fun caret(canvas: Canvas, x: Float, y: Float, turnDeg: Float, size: Float) {
+    private fun caret(canvas: Canvas, x: Float, y: Float, turnDeg: Float, size: Float, color: Int = airportColor) {
         canvas.save()
         canvas.rotate(turnDeg, x, y)
         path.rewind()
@@ -648,7 +732,7 @@ class HudView(
         path.lineTo(x - size * 0.8f, y - size * 1.4f)
         path.lineTo(x + size * 0.8f, y - size * 1.4f)
         path.close()
-        fill.color = airportColor
+        fill.color = color
         canvas.drawPath(path, halo)
         canvas.drawPath(path, fill)
         canvas.restore()
@@ -668,11 +752,145 @@ class HudView(
         if (abs(offset) <= span) caret(canvas, cx + offset, top + unit * 1.75f, 180f, unit * 0.38f)
         else if (offset < 0) caret(canvas, cx - span - unit * 1.1f, top + unit * 1.35f, 90f, unit * 0.45f)
         else caret(canvas, cx + span + unit * 1.1f, top + unit * 1.35f, -90f, unit * 0.45f)
-        val metric = settings.units == Units.METRIC
-        val far = a.distanceM / (if (metric) 1000.0 else 1852.0)
-        label(canvas, (if (far < 9.95) "%.1f" else "%,.0f").format(far) + (if (metric) " km" else " NM"), cx + unit * 1.6f, top + unit * 2.9f,
+        label(canvas, distance(a.distanceM), cx + unit * 1.6f, top + unit * 2.9f,
             color = airportColor, size = baseText * 0.8f, align = Paint.Align.LEFT)
     }
+
+    private fun distance(m: Double): String {
+        val metric = settings.units == Units.METRIC
+        val far = m / (if (metric) 1000.0 else 1852.0)
+        return (if (far < 9.95) "%.1f" else "%,.0f").format(far) + (if (metric) " km" else " NM")
+    }
+
+    /** Close in, where tenths of a mile are too coarse: metres or feet. */
+    private fun closeDistance(m: Double): String = when {
+        m > 1852 -> distance(m)
+        settings.units == Units.METRIC -> "%,d m".format((m / 50).roundToInt() * 50)
+        else -> "%,d ft".format((m / M_PER_FT / 100).roundToInt() * 100)
+    }
+
+    /**
+     * The next ring, the opponent and other traffic, each marked where it is in the picture. A
+     * ring or an opponent out of the picture gets an arrow round the middle, pointing the way.
+     */
+    private fun drawSky(canvas: Canvas, sky: SkySight, challenge: ChallengeState?) {
+        val cx = width / 2f
+        val cy = height / 2f
+        for (m in sky.marks) {
+            val color = when (m.kind) { Mark.Kind.RING -> ringColor; Mark.Kind.OPPONENT -> opponentColor; Mark.Kind.TRAFFIC -> trafficColor }
+            val x = (m.x + 1) * cx
+            val y = (1 - m.y) * cy
+            if (m.ahead && abs(m.x) < 0.97f && abs(m.y) < 0.95f) {
+                val r = m.size * cy
+                // Plain to see by now: no mark over it.
+                if (r > unit * 2.2f) continue
+                val half = max(r * 1.25f, unit * 0.5f)
+                // Not under the throttle or the buttons, where the words would run into theirs.
+                // Nor under the heading, where the airport's distance and the warnings are.
+                val underHeading = y < unit * 6.8f && abs(x - cx) < unit * 9f
+                val clear = !underHeading && x > throttleRect.right + unit * 2f && x < buttons.first().rect.left - unit * 2f
+                if (m.kind == Mark.Kind.TRAFFIC) {
+                    if (clear) caret(canvas, x, y - half * 0.7f, 0f, unit * 0.28f, color)
+                } else {
+                    line.color = color
+                    if (m.kind == Mark.Kind.RING) {
+                        canvas.drawCircle(x, y, half, halo)
+                        canvas.drawCircle(x, y, half, line)
+                    } else {
+                        canvas.drawRect(x - half, y - half, x + half, y + half, halo)
+                        canvas.drawRect(x - half, y - half, x + half, y + half, line)
+                    }
+                    line.color = hudColor
+                }
+                if (clear) {
+                    val below = m.kind != Mark.Kind.TRAFFIC
+                    label(canvas, closeDistance(m.distanceM), x, if (below) y + half + unit * 0.8f else y - half * 0.7f - unit * 0.6f, color = color, size = baseText * (if (below) 0.7f else 0.6f))
+                }
+            } else if (m.kind != Mark.Kind.TRAFFIC) {
+                // Pictures are wider than they are high, so an off-screen x counts for more.
+                var dx = if (m.ahead) m.x * width / height else m.x
+                var dy = -m.y
+                val d = hypot(dx, dy)
+                if (d < 1e-3f) { dx = 1f; dy = 0f } else { dx /= d; dy /= d }
+                // Not as far up as down: the warnings are there.
+                val ax = cx + dx * unit * 7.8f
+                val ay = cy + dy * unit * (if (dy < 0) 4.6f else 6.2f)
+                caret(canvas, ax, ay, Math.toDegrees(atan2(-dx, dy).toDouble()).toFloat(), unit * 0.75f, color)
+                label(canvas, closeDistance(m.distanceM), ax, ay + unit * (1.2f + 0.7f * max(-dy, 0f)), color = color, size = baseText * 0.7f)
+            }
+        }
+        sky.nose?.let { n ->
+            val x = (n[0] + 1) * cx
+            val y = (1 - n[1]) * cy
+            val a = unit * 0.3f
+            val b = unit * 1.0f
+            seg(canvas, x - b, y, x - a, y)
+            seg(canvas, x + a, y, x + b, y)
+            seg(canvas, x, y - b, x, y - a)
+            seg(canvas, x, y + a, x, y + b)
+        }
+        sky.lead?.let { l ->
+            val x = (l[0] + 1) * cx
+            val y = (1 - l[1]) * cy
+            val ready = challenge?.onTarget == true
+            line.color = if (ready) warnColor else ringColor
+            canvas.drawCircle(x, y, unit * 0.5f, halo)
+            canvas.drawCircle(x, y, unit * 0.5f, line)
+            if (ready) {
+                fill.color = warnColor
+                canvas.drawCircle(x, y, unit * 0.22f, fill)
+            }
+            line.color = hudColor
+        }
+    }
+
+    /** How the challenge is going, at the top left, above the throttle. */
+    private fun drawChallenge(canvas: Canvas, c: ChallengeState) {
+        val x = margin + insetLeft
+        var y = margin + unit * (if (settings.showFrameRate) 1.8f else 0.8f)
+        fun row(s: String, color: Int = hudColor, size: Float = 0.8f) {
+            label(canvas, s, x, y, color = color, align = Paint.Align.LEFT, size = baseText * size)
+            y += unit * 1.05f
+        }
+        row(clock(c.clockS), ringColor, 1.0f)
+        if (c.kind == ChallengeKind.MOUNTAIN_RUN) {
+            row("RING ${min(c.next + 1, MountainRun.GATES.size)} of ${MountainRun.GATES.size}")
+            if (c.missed > 0) row("${c.missed} MISSED", amberColor)
+        } else {
+            row("OPPONENT ${c.round + 1} of ${Dogfight.SKILLS.size}")
+            bar(canvas, x, y - unit * 0.5f, c.theirs, opponentColor)
+            y += unit * 0.6f
+            row("YOU")
+            bar(canvas, x, y - unit * 0.5f, c.yours, if (c.yours < 0.35) warnColor else hudColor)
+        }
+    }
+
+    private fun bar(canvas: Canvas, x: Float, y: Float, share: Double, color: Int) {
+        val w = unit * 5f
+        val h = unit * 0.36f
+        fill.color = Color.argb(130, 0, 0, 0)
+        canvas.drawRect(x, y - h, x + w, y, fill)
+        fill.color = color
+        canvas.drawRect(x, y - h, x + w * share.toFloat(), y, fill)
+    }
+
+    private fun clock(s: Double) = "%d:%04.1f".format((s / 60).toInt(), s % 60)
+
+    /** Keeps the time if it is the best so far; what to say about it. */
+    private fun record(c: ChallengeState): String {
+        // To a tenth, as it is shown, so that a "new best" is never the same figure.
+        val time = (c.clockS * 10).roundToInt() / 10f
+        val best = best(c.kind)
+        val isBest = best == null || time < best
+        if (isBest) prefs.edit().putFloat("best.${c.kind.name}", time).apply()
+        return "${c.kind.label.uppercase()}: ${clock(time.toDouble())}" + when {
+            best == null -> ""
+            isBest -> " · A NEW BEST"
+            else -> " · BEST ${clock(best.toDouble())}"
+        }
+    }
+
+    private fun best(kind: ChallengeKind): Float? = prefs.getFloat("best.${kind.name}", 0f).takeIf { it > 0f }
 
     private fun box(canvas: Canvas, x: Float, y: Float, w: Float, h: Float) {
         fill.color = Color.argb(90, 0, 0, 0)
@@ -728,11 +946,13 @@ class HudView(
     }
 
     /** One row of warnings under the heading, [yUnits] down, on dark plates; nothing over the aircraft. */
-    private fun drawWarnings(canvas: Canvas, t: Telemetry, yUnits: Float) {
+    private fun drawWarnings(canvas: Canvas, t: Telemetry, challenge: ChallengeState?, yUnits: Float) {
         // A flashing warning keeps its place while it is off, so the others don't jump about.
         val flash = (t.timeS * 3).toInt() % 2 == 0
         val warnings = mutableListOf<Pair<String, Int>>()
         fun flashing(c: Int) = if (flash) c else 0
+        if (challenge?.underFire == true) warnings += "TAKING HITS" to flashing(warnColor)
+        else if (challenge?.onYourTail == true) warnings += "ON YOUR TAIL" to amberColor
         if (t.stallWarning) warnings += "STALL" to flashing(warnColor)
         val sinkMs = -t.verticalSpeedFpm / 196.85
         if (!t.onGround && sinkMs > 5 && t.heightAboveGroundM / sinkMs < 8) warnings += "PULL UP" to flashing(warnColor)
@@ -829,6 +1049,15 @@ class HudView(
             canvas.drawRoundRect(b.rect, unit * 0.4f, unit * 0.4f, line)
             label(canvas, title, b.rect.centerX(), b.rect.centerY() + unit * 0.25f, size = baseText * 0.72f, color = if (drop) amberColor else hudColor)
         }
+        if (inDogfight) {
+            val r = fireRect()
+            val firing = firePointer >= 0
+            fill.color = if (firing) Color.argb(200, 190, 50, 36) else Color.argb(140, 90, 24, 18)
+            line.color = opponentColor
+            canvas.drawRoundRect(r, unit * 0.7f, unit * 0.7f, fill)
+            canvas.drawRoundRect(r, unit * 0.7f, unit * 0.7f, line)
+            label(canvas, "FIRE", r.centerX(), r.centerY() + unit * 0.35f, size = baseText * 1.1f, color = Color.WHITE)
+        }
         line.color = hudColor
         if (!settings.touchStick && !tilt.available) {
             label(canvas, "No tilt sensor: switch to touch stick in MENU", width / 2f, height * 0.9f, color = amberColor)
@@ -857,18 +1086,23 @@ class HudView(
         fill.color = Color.argb(190, 8, 14, 28)
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill)
 
+        val challenge = FlightSession.challenge
         val title = when {
             page == Page.SETTINGS -> "SETTINGS"
             page == Page.AIRCRAFT -> "AIRCRAFT"
+            page == Page.CHALLENGES -> "CHALLENGES"
+            challenge?.finished == true -> result
+            t.crashed && challenge?.yours == 0.0 -> "SHOT DOWN"
             t.crashed -> "CRASHED: ${t.crashReason}"
             else -> "PAUSED"
         }
-        label(canvas, title, width / 2f, margin + unit * 1.6f, color = if (t.crashed && page == Page.MAIN) warnColor else hudColor, size = baseText * 1.3f)
+        label(canvas, title, width / 2f, margin + unit * 1.6f, color = if (page != Page.MAIN) hudColor else if (challenge?.finished == true) ringColor else if (t.crashed) warnColor else hudColor, size = baseText * 1.3f)
 
         val entries = when (page) {
             Page.MAIN -> mainEntries(t)
             Page.SETTINGS -> settingsEntries()
             Page.AIRCRAFT -> aircraftEntries()
+            Page.CHALLENGES -> challengeEntries()
         }
         menuItems.clear()
         val colW = min(width * 0.42f, unit * 26f)
@@ -895,7 +1129,8 @@ class HudView(
 
         var y = min(top + rows * (rowH + gap) + unit, height - margin - unit * 2.4f)
         val note = when (page) {
-            Page.MAIN -> "Tilt to fly · drag the picture to move the camera · Back again to quit."
+            Page.CHALLENGES -> "Both are flown in the stealth fighter. Your best times are kept on this phone."
+            Page.MAIN -> challenge?.kind?.how ?: "Tilt to fly · drag the picture to move the camera · Back again to quit."
             Page.SETTINGS -> "Lower graphics draw the 3D picture at lower resolution; the HUD stays sharp."
             Page.AIRCRAFT -> FlightSession.sim.spec.let { "${it.name}: ${it.description}" }
         }
@@ -915,8 +1150,18 @@ class HudView(
         val e = mutableListOf<Entry>()
         if (!t.crashed) e += Entry("Resume") { FlightSession.paused = false }
         val spec = FlightSession.sim.spec
+        val challenge = FlightSession.challenge
+        if (challenge != null) {
+            e += Entry("Start it again") { startChallenge(challenge.kind) }
+            e += Entry("Leave the challenge") { leaveChallenge() }
+            e += Entry("Centre the tilt here") { tilt.calibrate() }
+            e += Entry("Settings") { page = Page.SETTINGS }
+            return e
+        }
         for (s in spec.starts) e += Entry(spec.startLabel(s)) { applyStart(s) }
         e += Entry("Aircraft: ${spec.name}") { page = Page.AIRCRAFT }
+        e += Entry("Challenges") { page = Page.CHALLENGES }
+        e += Entry("Other aircraft: ${settings.traffic.label}") { change(settings.copy(traffic = settings.traffic.next())) }
         e += Entry("Centre the tilt here") { tilt.calibrate() }
         e += Entry("Settings") { page = Page.SETTINGS }
         val update = FlightSession.update
@@ -932,6 +1177,10 @@ class HudView(
             Entry(a.name, highlight = a.id == current) { if (a.id == current) page = Page.MAIN else selectAircraft(a) }
         } + Entry("Back") { page = Page.MAIN }
     }
+
+    private fun challengeEntries(): List<Entry> = ChallengeKind.entries.map { k ->
+        Entry(k.label + (best(k)?.let { " · best ${clock(it.toDouble())}" } ?: "")) { startChallenge(k) }
+    } + Entry("Back") { page = Page.MAIN }
 
     private fun settingsEntries(): List<Entry> {
         val s = settings

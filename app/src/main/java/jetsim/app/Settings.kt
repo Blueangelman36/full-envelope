@@ -1,6 +1,7 @@
 package jetsim.app
 
 import android.content.SharedPreferences
+import jetsim.physics.TrafficMode
 import jetsim.render.TimeOfDay
 
 /** How much the phone draws. Lower settings draw the 3D picture at a lower resolution. */
@@ -37,6 +38,8 @@ data class Settings(
     /** Marks the runway on the HUD, with its distance and which way to turn. */
     val showAirport: Boolean = true,
     val checkForUpdates: Boolean = true,
+    /** Other aircraft in the sky, and where. */
+    val traffic: TrafficMode = TrafficMode.OFF,
     /** The aircraft flown last ([jetsim.physics.AircraftSpec.id]); an unknown id means the fighter. */
     val aircraft: String = "asf",
 ) {
@@ -52,6 +55,7 @@ data class Settings(
             .putBoolean("showFrameRate", showFrameRate)
             .putBoolean("showAirport", showAirport)
             .putBoolean("checkForUpdates", checkForUpdates)
+            .putString("traffic", traffic.name)
             .putString("aircraft", aircraft)
             .apply()
     }
@@ -69,6 +73,7 @@ data class Settings(
                 showFrameRate = prefs.getBoolean("showFrameRate", d.showFrameRate),
                 showAirport = prefs.getBoolean("showAirport", d.showAirport),
                 checkForUpdates = prefs.getBoolean("checkForUpdates", d.checkForUpdates),
+                traffic = enumOr(prefs.getString("traffic", null), d.traffic),
                 aircraft = prefs.getString("aircraft", null) ?: d.aircraft,
             )
         }

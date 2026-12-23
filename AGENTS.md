@@ -176,6 +176,26 @@ only pass/fail.
   engines, runs them into each other (`AirLaunchTest`).
 - **`SceneRenderer.drawParts` takes a `Craft`** (shape, snapshot, place), because two aircraft
   can be in the picture. Don't read `FlightSession.sim.spec` below it.
+- **Other aircraft are `Flyer`s, not `FlightSim`s** (`physics/Flyer.kt`): points that roll and
+  pull, for a few multiplications a step. `World` owns them and the challenge, belongs to the GL thread,
+  and hands out immutable `OtherAircraft` and `ChallengeState`. HUD code reads
+  `FlightSession.challenge` and `FlightSession.sky`, never `world`.
+- **Traffic near the airport must never cross the runway or its approach** (`Traffic.LOW`,
+  `HIGH`, `OVERHEAD`): the user is landing there. `TrafficTest` checks it, so rerun it after moving
+  a point; aircraft overshoot corners by several hundred metres.
+- **The mountain run's rings are placed by hand against `Terrain.height`** (`MountainRun.GATES`).
+  Changing the terrain moves the hills into them; `ChallengeTest` checks each ring's lowest edge,
+  the straight line between rings, and that the course can be flown. `Meshes.ring` takes its hole from `RADIUS_M`.
+- **Names saved on phones:** `TrafficMode` (setting `traffic`) and `ChallengeKind` (best times,
+  `best.<name>`). Never rename a constant. If a challenge gets easier or shorter, its old best
+  times stop meaning anything: give it a new constant.
+- **A challenge ends when the flight is replaced**: `Command.Reset` and `SelectAircraft` call
+  `World.clear`. It flies the fighter without saving that as `Settings.aircraft`.
+- **`HudView.asked`** holds back the old flight's crash or finish until the GL thread has begun the
+  new one. Without it the menu opens again as soon as you tap **Start it again**.
+- **Traffic is drawn from `AircraftModels.solid`**, one mesh for each kind with its wheels up or down;
+  the dogfight opponent is a full `Craft`. `uColour` on the trail shader must be set before each
+  draw (vapour, smoke, tracers).
 - **The airport marker comes from the camera that drew the frame** (`AirportSight`, made in
   `SceneRenderer.draw`), in shares of the picture, so it fits every view and any Graphics
   setting. It lowers distant points by d^2 / 2R as `TERRAIN_VS` does: change both together.
