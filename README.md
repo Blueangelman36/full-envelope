@@ -133,7 +133,7 @@ Tap a setting to change it; each is kept between launches.
 | Controls | tilt, touch stick | How you fly. |
 | Pitch | normal, inverted | Swaps nose up and nose down. |
 | Tilt sensitivity | low, normal, high | How far you tilt for full stick: 45°, 35° or 26° to roll, 32°, 25° or 19° to pitch. |
-| Graphics | High, Medium, Low | Medium and Low draw the 3D picture at 80% and 60% resolution (Low also draws fewer distant clouds). The HUD stays sharp. Try them if the picture stutters. |
+| Graphics | High, Medium, Low | Medium and Low draw the 3D picture at 80% and 60% resolution (Low also draws fewer distant clouds, and leaves out the shadows an aircraft casts on itself). The HUD stays sharp. Try them if the picture stutters. |
 | Time of day | midday, evening, dusk, dawn | Where the sun is, and the colour of the light, sky and clouds. |
 | Units | knots and feet, km/h and metres | Speeds and heights on the HUD. Fuel is always kg. |
 | Airport marker | on, off | Shows where the airport is: its distance, which way to turn, and the runway outlined in the picture. |
@@ -164,12 +164,17 @@ Tap a setting to change it; each is kept between launches.
 - **Graphics** (`jetsim/render`): OpenGL ES 3. Everything is drawn relative to the camera
   in double precision, so nothing jitters far from the runway.
   - Terrain: 12 nested grids around the camera, each twice as coarse as the last, out to
-    500 km, with the Earth's curvature. Uneven fields, crop rows, hedges with trees, woods,
-    roads, lakes that reflect the sky, rock on steep slopes, snow on the peaks, the shadows
-    of the clouds, and mown grass round the runway.
+    500 km, with the Earth's curvature. Uneven fields, crop rows, hedges with trees, woods
+    whose treetops catch the sun, roads, lakes with sandy shores that reflect the sky and are
+    ruffled by the wind, gullies and rock on steep slopes, ragged snow on the peaks, the
+    shadows of the clouds, and grass mown in strips round the runway.
+  - The airfield: a numbered runway (36 from the south, 18 from the north), arched hangars, a
+    tower, a terminal, trucks, a windsock, and three fighters and a Mach 3 jet parked on the
+    apron, all with shadows. It is scenery: you can fly through it.
   - Sky and haze: haze thins with height, and the ground fades into exactly the sky's
     colour at the horizon. From high up the horizon drops and the sky darkens, to black
-    with a thin blue band along the horizon at 70 km.
+    with a thin blue band along the horizon at 70 km. Streaks of ice cloud at 9.5 km. A touch
+    of noise, less than one step of colour, keeps the sky from showing bands.
   - Light (`Daylight.kt`): midday, evening, dusk or dawn, chosen in Settings.
   - The aircraft: each shaped after photos and three-view drawings of the real one, 4,400
     to 17,100 triangles; intakes with depth, framed windows, uneven panel lines, streaks and
@@ -177,11 +182,12 @@ Tap a setting to change it; each is kept between launches.
     The fighter has a see-through gold canopy with a pilot inside. Flaperons, ailerons,
     leading-edge flaps, rudders and tailplanes that move with the controls; a speed brake;
     gear that swings down out of bays with doors, struts that compress; navigation lights
-    and strobes; a shadow on the ground in its own shape.
-  - Lit, ragged cumulus; contrails above about 25,000 ft; wingtip vapour in hard pulls; an
+    and strobes; a shadow on the ground in its own shape, and shadows of its fins, wings and
+    engines on itself.
+  - Cumulus with flat bases, small to towering, lit as whole clouds; contrails above about 25,000 ft; wingtip vapour in hard pulls; an
     afterburner plume with shock diamonds, soft edges and glowing nozzles.
   - Nothing is loaded from image files: every pattern is computed, so the whole app is
-    about 0.16 MB. Cloud tiles and scenery outside the picture are skipped.
+    about 0.2 MB. Cloud tiles and scenery outside the picture are skipped.
   - CI compiles every shader before building, since a shader error would only show on the
     phone.
 - **Phone** (`jetsim/app`): the gravity sensor for tilt, a HUD and controls drawn on top,
@@ -202,7 +208,7 @@ Tap a setting to change it; each is kept between launches.
 |---|---|---|
 | 0 | Atmosphere, flight model, one jet, flat world, tilt control, HUD | **done**: flown on the owner's phone, runway to Mach 1.5 at 44,000 ft |
 | 1 | In-app update check, settings, README polish | **done**: seen on the owner's phone |
-| 2 | Seven aircraft: stealth fighter, swing-wing bomber, flying-wing bomber, Mach 3 reconnaissance jet, Mach 3 bomber, heavy bomber, air-launched rocket plane | **built**: all pass the flight tests; the first six flown on the owner's phone (0.1.32), the Mach 3 bomber not yet |
+| 2 | Seven aircraft: stealth fighter, swing-wing bomber, flying-wing bomber, Mach 3 reconnaissance jet, Mach 3 bomber, heavy bomber, air-launched rocket plane | **built**: all pass the flight tests; flown on the owner's phone (0.1.32; the Mach 3 bomber and the wing drop in 0.1.34) |
 | 3 | Cockpit instruments, more camera views | |
 | 4 | More airports, wind, turbulence, weather, failures (terrain, clouds and time of day came early) | |
 
@@ -245,16 +251,25 @@ wheels carry the right share of the weight, and the tail clears the runway at th
 angle; and every triangle faces the way its normals point (until 2026-12-22 the right
 half of every aircraft was lit from the wrong side). Contrails and wingtip vapour are
 checked to stay joined to the aircraft and to fade in. `SceneryTest` checks the light at
-each time of day, that cloud shadows lie under their clouds, that ground patterns repeat with
-the 48 km wrap, and that flames start at the model's nozzles. `ModelPreviewTest` draws each model in software (no GPU) from four sides, with
+each time of day, that cloud shadows lie under their clouds, that clouds are drawn far to near
+from every side, that ground patterns repeat with the 48 km wrap, that woods are as bright from
+afar as up close, that the parked aircraft stand on their wheels clear of everything on the
+apron, and that flames start at the model's nozzles. `ModelPreviewTest` draws each model in software (no GPU) from four sides, with
 everything moved, and from the cockpit; CI keeps the pictures with each run as
 **model-previews**.
 
 ## What is not verified
 
-- **The Mach 3 bomber, the airport marker and the wing drop (2026-12-22) have not been on a
-  phone.** They were checked by the tests and by drawing the game's own renderer and HUD on a
-  PC. The bomber's outline, laid over the drawing, agrees to about a line's width from the
+- **The graphics changes of 2026-12-23 have not been on a phone** (shadows on the aircraft, new
+  clouds and high cloud, treetops, mountains, lake shores, the airfield). They were checked by
+  the tests and by drawing the game's own renderer on a PC: 67 scenes, with all seven aircraft,
+  four times of day, the cockpits and the wing drop. On that laptop a frame takes 0.2 to 1 ms
+  longer than before in most places, and 2 ms longer close to mountains or among clouds (18 to
+  23 ms in all). Loading has about 0.3 s more to work out on that laptop, so more on a phone; how much
+  isn't measured. If it stutters, try **Graphics: Medium**. From straight above, small clouds
+  still look like separate round tufts.
+- **The Mach 3 bomber, the airport marker and the wing drop** work on the owner's phone
+  (0.1.34, 2026-12-23). The bomber's outline, laid over the drawing, agrees to about a line's width from the
   side, above and in front. Its span, lengths and wing sweep are printed on that drawing; its
   weights, thrust and top speed are as remembered, not looked up again, and it carries 100 of
   about 136 tonnes of fuel so that it can use a 3,000 m runway. Handling is a guess tuned until

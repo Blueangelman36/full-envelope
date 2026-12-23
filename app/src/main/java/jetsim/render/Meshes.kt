@@ -5,6 +5,7 @@ import jetsim.physics.Terrain
 import jetsim.physics.Vec3
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
@@ -209,36 +210,98 @@ object Meshes {
     /** Ground height under a north/east point, as a z (down) coordinate. */
     private fun groundZ(north: Double, east: Double) = -Terrain.height(east, north)
 
+    /** Aircraft standing on the apron: which, and where (metres north and east). They face the runway. */
+    val PARKED = listOf(Triple("asf", 760.0, 124.0), Triple("asf", 786.0, 124.0), Triple("asf", 812.0, 124.0), Triple("m3r", 950.0, 124.5))
+
     /**
-     * The airfield's buildings, lights and trees, and towns out to 18 km, in the world frame
+     * The airfield's buildings and what stands about on its apron, in the world frame (x north,
+     * y east, z down). All on the flat ground round the runway, so they can throw shadows on it.
+     */
+    fun buildings(): FloatArray {
+        val m = MeshBuilder()
+        val wall = rgb(0.62f, 0.60f, 0.55f)
+        val roof = rgb(0.46f, 0.49f, 0.52f, 0.30f)
+        val door = rgb(0.36f, 0.40f, 0.43f, 0.15f)
+        val dark = rgb(0.10f, 0.11f, 0.12f)
+        val concrete = rgb(0.58f, 0.58f, 0.55f)
+        val white = rgb(0.84f, 0.84f, 0.82f, 0.2f)
+        val yellow = rgb(0.82f, 0.62f, 0.10f, 0.2f)
+        val glass = rgb(0.16f, 0.24f, 0.29f, 0.9f)
+        val light = rgb(1.0f, 0.96f, 0.82f, -1f)
+
+        // Hangars: straight walls under an arched roof, with sliding doors towards the apron.
+        for (i in 0 until 4) {
+            val x = 700.0 + i * 120.0
+            val front = 140.0
+            val back = 200.0
+            m.box(Vec3(x, 170.0, -4.5), Vec3(44.0, 30.0, 4.5), wall)
+            val arcs = 14
+            fun rim(k: Int): Pair<Vec3, Vec3> {
+                val a = PI * (0.12 + 0.76 * k / arcs)
+                val r = 44.0 / cos(PI * 0.12)
+                return Vec3(x - r * cos(a), 0.0, -9.0 - (sin(a) - sin(PI * 0.12)) * r * 0.42) to Vec3(-cos(a) * 0.42, 0.0, -sin(a)).normalized()
+            }
+            for (k in 0 until arcs) {
+                val (p, np) = rim(k)
+                val (q, nq) = rim(k + 1)
+                val out = Vec3(0.0, 1.0, 0.0)
+                m.quadN(p + out * (front - 1.0), np, p + out * (back + 1.0), np, q + out * (back + 1.0), nq, q + out * (front - 1.0), nq, roof)
+                for (y in listOf(front, back)) m.tri(Vec3(x, y, -9.0), p + out * y, q + out * y, if (y == front) wall.shade(0.92f) else wall)
+            }
+            for (k in 0 until 8) m.box(Vec3(x - 31.5 + 9.0 * k, front - 0.25 - 0.25 * (k % 2), -4.6), Vec3(4.4, 0.2, 4.6), door.shade(if (k % 2 == 0) 1f else 0.88f))
+            m.box(Vec3(x, front - 0.6, -9.5), Vec3(38.0, 0.5, 0.35), dark)
+            if (i == 1) m.box(Vec3(x + 4.5, front - 0.75, -4.4), Vec3(8.6, 0.2, 4.4), dark)   // one stands open
+        }
+        // Control tower.
+        m.box(Vec3(1400.0, 130.0, -14.0), Vec3(4.0, 4.0, 14.0), concrete)
+        m.box(Vec3(1400.0, 130.0, -27.3), Vec3(7.2, 7.2, 0.4), concrete.shade(0.8f))
+        m.box(Vec3(1400.0, 130.0, -30.0), Vec3(6.0, 6.0, 2.5), glass)
+        for (sx in listOf(-1, 1)) for (sy in listOf(-1, 1)) m.box(Vec3(1400.0 + 6.0 * sx, 130.0 + 6.0 * sy, -30.0), Vec3(0.2, 0.2, 2.6), white)
+        m.box(Vec3(1400.0, 130.0, -32.8), Vec3(6.6, 6.6, 0.3), roof)
+        // Terminal: two rows of windows, a canopy over the doors, plant on the roof.
+        m.box(Vec3(1250.0, 175.0, -5.0), Vec3(80.0, 25.0, 5.0), concrete)
+        for (z in listOf(-2.6, -7.2)) m.box(Vec3(1250.0, 149.95, z), Vec3(76.0, 0.15, 1.3), glass)
+        for (k in 0..19) m.box(Vec3(1174.0 + 8.0 * k, 149.85, -4.9), Vec3(0.25, 0.25, 4.9), white)
+        m.box(Vec3(1250.0, 146.0, -4.8), Vec3(16.0, 4.0, 0.25), white)
+        m.box(Vec3(1250.0, 175.0, -10.3), Vec3(81.0, 26.0, 0.3), roof)
+        for (k in 0..3) m.box(Vec3(1200.0 + 32.0 * k, 180.0, -11.8), Vec3(5.0, 3.5, 1.3), wall.shade(0.8f))
+        // Fuel tanks in their bund, and what goes round the apron.
+        for (k in 0 until 3) {
+            val c = Vec3(600.0 - k * 30.0, 260.0, 0.0)
+            m.cylinder(c, c + Vec3(0.0, 0.0, -9.0), 9.0, white, 20)
+            m.cylinder(c + Vec3(0.0, 0.0, -9.0), c + Vec3(0.0, 0.0, -9.6), 7.0, white.shade(0.9f), 20)
+        }
+        fun truck(x: Double, y: Double, body: FloatArray, tank: Boolean) {
+            m.box(Vec3(x + 3.4, y, -1.6), Vec3(1.1, 1.2, 1.1), body)
+            m.box(Vec3(x + 4.45, y, -2.0), Vec3(0.1, 1.05, 0.45), glass)
+            if (tank) m.cylinder(Vec3(x - 4.0, y, -1.9), Vec3(x + 2.0, y, -1.9), 1.15, white, 12) else m.box(Vec3(x - 1.0, y, -1.5), Vec3(3.0, 1.2, 0.9), body)
+            for (wx in listOf(-3.0, -1.7, 3.3)) m.cylinder(Vec3(x + wx, y - 1.25, -0.5), Vec3(x + wx, y + 1.25, -0.5), 0.5, dark, 10)
+        }
+        truck(842.0, 126.0, yellow, true)
+        truck(900.0, 132.0, white, true)
+        truck(1010.0, 118.0, yellow, false)
+        truck(1100.0, 130.0, rgb(0.62f, 0.10f, 0.08f, 0.3f), false)
+        for (x in listOf(660.0, 880.0, 1140.0)) {
+            m.cylinder(Vec3(x, 138.0, 0.0), Vec3(x, 138.0, -20.0), 0.25, concrete, 8)
+            m.box(Vec3(x, 137.4, -20.0), Vec3(2.2, 0.3, 0.5), light)
+        }
+        // Windsock.
+        m.cylinder(Vec3(420.0, 62.0, 0.0), Vec3(420.0, 62.0, -7.0), 0.12, white, 8)
+        for (k in 0..3) m.cylinder(Vec3(420.0 - k, 62.0, -6.6 + 0.12 * k * k), Vec3(419.0 - k, 62.0, -6.6 + 0.12 * (k + 1) * (k + 1)), 0.55 - 0.08 * k, if (k % 2 == 0) rgb(0.95f, 0.38f, 0.08f) else white, 10)
+        return m.build()
+    }
+
+    /**
+     * The airfield's lights and trees, and towns out to 18 km, in the world frame
      * (x north, y east, z down), standing on the terrain. The runway runs north from
      * x = 0 to x = 3000. Fixed seed: the same country every flight.
      */
     fun scenery(): FloatArray {
         val m = MeshBuilder()
-        val hangar = rgb(0.62f, 0.60f, 0.55f)
-        val roof = rgb(0.36f, 0.39f, 0.42f, 0.30f)
-        val door = rgb(0.30f, 0.32f, 0.33f, 0.15f)
         val concrete = rgb(0.58f, 0.58f, 0.55f)
-        val glass = rgb(0.20f, 0.30f, 0.36f, 0.9f)
         val light = rgb(1.0f, 0.96f, 0.82f, -1f)
         val red = rgb(1.0f, 0.15f, 0.10f, -1f)
         val green = rgb(0.2f, 1.0f, 0.35f, -1f)
-
-        for (i in 0 until 4) {
-            val x = 700.0 + i * 120.0
-            m.box(Vec3(x, 170.0, -7.0), Vec3(45.0, 30.0, 7.0), hangar)
-            m.box(Vec3(x, 170.0, -14.6), Vec3(46.0, 31.0, 0.6), roof)
-            m.box(Vec3(x, 139.9, -5.5), Vec3(36.0, 0.2, 5.5), door)
-        }
-        // Control tower and terminal
-        m.box(Vec3(1400.0, 130.0, -14.0), Vec3(4.0, 4.0, 14.0), concrete)
-        m.box(Vec3(1400.0, 130.0, -30.0), Vec3(6.0, 6.0, 2.5), glass)
-        m.box(Vec3(1400.0, 130.0, -32.8), Vec3(6.6, 6.6, 0.3), roof)
-        m.box(Vec3(1250.0, 175.0, -5.0), Vec3(80.0, 25.0, 5.0), concrete)
-        m.box(Vec3(1250.0, 175.0, -10.3), Vec3(81.0, 26.0, 0.3), roof)
-        // Fuel tanks
-        for (k in 0 until 3) m.cylinder(Vec3(600.0 - k * 30.0, 260.0, 0.0), Vec3(600.0 - k * 30.0, 260.0, -9.0), 9.0, rgb(0.82f, 0.82f, 0.80f, 0.2f), 16)
 
         // Runway edge lights every 60 m, threshold lights, and the approach light bars.
         val hw = FlightSim.RUNWAY_WIDTH_M / 2 + 1.0
@@ -367,35 +430,67 @@ object Meshes {
 
     const val CLOUD_TILE_M = 32000.0
 
+    /** Floats in a vertex of [cloudTile]: centre, corner, size with seed and rise, outward direction. */
+    const val CLOUD_FLOATS = 11
+    /** [cloudOrders] has an order for this many directions of view. */
+    const val CLOUD_VIEWS = 16
+
     /**
-     * One square tile of fair-weather cumulus, [CLOUD_TILE_M] on a side, in the world
-     * frame; the renderer repeats it around the camera. Each cloud is a cluster of
-     * camera-facing puffs with a flat base and a heaped top: 7 floats a vertex (centre,
-     * corner, size and shade; shade is brighter towards the top).
+     * One square tile of cumulus, [CLOUD_TILE_M] on a side, in the world frame; the renderer
+     * repeats it around the camera. Mostly small fair-weather clouds, some broad ones and a
+     * few that tower. Each is a heap of camera-facing puffs on a flat base, four vertices a
+     * puff; see Shaders.CLOUD_VS.
      */
     fun cloudTile(): FloatArray {
         val out = ArrayList<Float>()
         val rnd = Random(1903)
-        repeat(60) {
+        fun cloud(size: Double, height: Double, puffs: Int) {
             val cx = rnd.nextDouble(0.0, CLOUD_TILE_M)
             val cy = rnd.nextDouble(0.0, CLOUD_TILE_M)
-            val base = rnd.nextDouble(1800.0, 2300.0)
-            val size = rnd.nextDouble(300.0, 1000.0)
-            repeat(rnd.nextInt(12, 24)) {
+            val base = rnd.nextDouble(1850.0, 2150.0)
+            val turn = rnd.nextDouble(0.0, PI)
+            // Where its towers stand: heaps of different heights, not one dome.
+            val towers = List(2 + puffs / 14) { Triple(rnd.nextDouble(-0.6, 0.6), rnd.nextDouble(-0.4, 0.4), rnd.nextDouble(0.45, 1.0)) }
+            repeat(puffs) {
                 val a = rnd.nextDouble(0.0, 2 * PI)
-                val d = size * sqrt(rnd.nextDouble())
-                val px = cx + cos(a) * d
-                val py = cy + sin(a) * d * 0.75
-                val r = rnd.nextDouble(0.20, 0.40) * size
-                val heap = (1 - d / size) * size * 0.55 * rnd.nextDouble(0.4, 1.0)
-                val pz = -(base + r * 0.55 + heap)
-                val shade = (0.80 + 0.30 * (heap / (size * 0.55))).toFloat()
-                for ((u, v) in listOf(-1.0 to -1.0, 1.0 to -1.0, 1.0 to 1.0, -1.0 to -1.0, 1.0 to 1.0, -1.0 to 1.0)) {
-                    out += listOf(px.toFloat(), py.toFloat(), pz.toFloat(), u.toFloat(), v.toFloat(), r.toFloat(), shade)
+                val d = sqrt(rnd.nextDouble())
+                val u = cos(a) * d
+                val v = sin(a) * d * 0.62
+                val top = towers.maxOf { (tu, tv, h) -> h * (1 - ((u - tu) * (u - tu) + (v - tv) * (v - tv)) * 2.6) }.coerceAtLeast(0.06)
+                val up = top * sqrt(rnd.nextDouble())
+                // Big puffs low down and in the middle, small ones on the tops and at the edges.
+                val r = size * rnd.nextDouble(0.17, 0.30) * (if (size < 600) 1.35 else 1.0) * (1.15 - 0.35 * d - 0.25 * up)
+                val rise = up * height + r * 0.45
+                val n = cx + (u * cos(turn) - v * sin(turn)) * size
+                val e = cy + (u * sin(turn) + v * cos(turn)) * size
+                val lump = Vec3((n - cx) / size, (e - cy) / size, -(rise / (height + size * 0.2) - 0.25) * 1.3)
+                for ((s, t) in listOf(-1f to -1f, 1f to -1f, 1f to 1f, -1f to 1f)) {
+                    out += listOf(n.toFloat(), e.toFloat(), -(base + rise).toFloat(), s, t, r.toFloat(), (it % 64) / 64f + 0.004f, rise.toFloat(), lump.x.toFloat(), lump.y.toFloat(), lump.z.toFloat())
                 }
             }
         }
+        repeat(34) { cloud(rnd.nextDouble(260.0, 560.0), rnd.nextDouble(90.0, 260.0), rnd.nextInt(9, 15)) }
+        repeat(17) { cloud(rnd.nextDouble(650.0, 1250.0), rnd.nextDouble(280.0, 620.0), rnd.nextInt(20, 32)) }
+        repeat(4) { cloud(rnd.nextDouble(1300.0, 1900.0), rnd.nextDouble(1100.0, 1900.0), rnd.nextInt(48, 64)) }
         return out.toFloatArray()
+    }
+
+    /**
+     * The puffs of [tile] from far to near, for each of [CLOUD_VIEWS] directions of view (0
+     * north, then clockwise), so that near ones cover those behind: indices for all of them,
+     * one after another.
+     */
+    fun cloudOrders(tile: FloatArray): ShortArray {
+        val stride = 4 * CLOUD_FLOATS
+        val puffs = tile.size / stride
+        val out = ShortArray(CLOUD_VIEWS * puffs * 6)
+        var k = 0
+        for (view in 0 until CLOUD_VIEWS) {
+            val a = 2 * PI * view / CLOUD_VIEWS
+            val ahead = { p: Int -> tile[p * stride] * cos(a) + tile[p * stride + 1] * sin(a) }
+            for (p in (0 until puffs).sortedByDescending(ahead)) for (corner in intArrayOf(0, 1, 2, 0, 2, 3)) out[k++] = (p * 4 + corner).toShort()
+        }
+        return out
     }
 
     /** Entries along a side of [noiseTable]. The ground's fine pattern sizes are 200 m / n because of it (see TERRAIN_FS). */
@@ -404,6 +499,47 @@ object Meshes {
     /** Random numbers for the ground's patterns: four to an entry, the same every run. */
     fun noiseTable(): FloatArray = Random(1066).let { rnd -> FloatArray(NOISE_N * NOISE_N * 4) { rnd.nextFloat() } }
 
+    /** Dots along a side of [treetops], and the metres they cover (a whole number of them in 48 km). */
+    const val TREES_N = 512
+    const val TREES_M = 240.0
+
+    /**
+     * A wood seen from above, four values a dot, 0 to 1: how far the crown there leans east and
+     * south (0.5 is straight up), its height, and the tone of its tree. Repeats in both
+     * directions. The height averages 0.5, so a wood is as bright from afar as up close.
+     */
+    fun treetops(): FloatArray {
+        val rnd = Random(1215)
+        val n = TREES_N
+        val m = TREES_M / n
+        val high = FloatArray(n * n)
+        val out = FloatArray(n * n * 4) { if (it % 4 == 2) 0f else 0.5f }
+        repeat(2600) {
+            val x = rnd.nextDouble(0.0, n.toDouble())
+            val y = rnd.nextDouble(0.0, n.toDouble())
+            val r = rnd.nextDouble(2.2, 5.2) / m
+            val top = rnd.nextDouble(0.55, 1.0)
+            val tone = rnd.nextFloat()
+            for (j in floor(y - r).toInt()..ceil(y + r).toInt()) for (i in floor(x - r).toInt()..ceil(x + r).toInt()) {
+                val u = (i - x) / r
+                val v = (j - y) / r
+                // Leaves in clumps, so that a crown isn't a ball.
+                val d2 = (u * u + v * v) * (1 + 0.35 * sin(5 * atan2(v, u) + tone * 40))
+                if (d2 >= 1) continue
+                val h = (top * sqrt(1 - d2 * 0.85)).toFloat()
+                val at = Math.floorMod(j, n) * n + Math.floorMod(i, n)
+                if (h <= high[at]) continue
+                high[at] = h
+                out[at * 4] = (0.5 + 0.5 * u * 0.9).toFloat().coerceIn(0f, 1f)
+                out[at * 4 + 1] = (0.5 + 0.5 * v * 0.9).toFloat().coerceIn(0f, 1f)
+                out[at * 4 + 3] = tone
+            }
+        }
+        val scale = 0.5f / high.average().toFloat()
+        for (k in high.indices) out[k * 4 + 2] = (high[k] * scale).coerceIn(0f, 1f)
+        return out
+    }
+
     /** Texels along a side of [cloudShadows]; each covers 125 m. */
     const val CLOUD_MAP_N = 256
 
@@ -411,7 +547,7 @@ object Meshes {
     fun cloudShadows(tile: FloatArray): FloatArray {
         val out = FloatArray(CLOUD_MAP_N * CLOUD_MAP_N)
         val m = CLOUD_TILE_M / CLOUD_MAP_N
-        for (k in tile.indices step 42) {   // six vertices of seven floats a puff
+        for (k in tile.indices step 4 * CLOUD_FLOATS) {   // a puff
             val r = tile[k + 5] * 1.05
             val n = tile[k] / m - 0.5
             val e = tile[k + 1] / m - 0.5

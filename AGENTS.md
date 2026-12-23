@@ -51,6 +51,24 @@ only pass/fail.
   a wrap boundary. Noise in patches over 25 m uses `land` (unwrapped).
 - **Ground noise is a texture** (`Meshes.noiseTable`, `uNoise`). Working it out in the shader
   instead cost 4 to 6 ms a frame on a laptop's graphics chip.
+- **Treetops are a texture too** (`Meshes.treetops`, `uTrees`, 240 m square, on `vWrap`): which
+  way each crown leans, its height, its tone. The height must average 0.5, or woods change
+  brightness where the crowns get too small to see. `treeK` in TERRAIN_FS is how much of the
+  pixel is trees: anything painted over the ground afterwards must lower it, or it gets bumps.
+- **Texture units**: 0 cloud shadows, 1 ground noise, 2 the aircraft's shadow map, 3 treetops.
+- **The aircraft's shadows on itself** come from `SceneRenderer.drawShadowMap`, a 1024-square
+  depth picture from the sun, drawn before the main picture; `uShadowTexel` 0 turns them off
+  (Graphics Low, or a phone that can't make the map). Only the pilot's aircraft and one joined to
+  it are in it. The shadows on the ground are still flattened copies of the mesh.
+- **The sky is drawn after everything solid**, at depth 1, so covered sky costs nothing. Clouds
+  and flames come after it.
+- **Clouds**: puffs of one tile (`Meshes.cloudTile`), with an index order for each of 16
+  directions of view (`cloudOrders`) so that near puffs cover far ones. Light and rim glow follow
+  the whole cloud (`vLump`), not each puff, or clouds look like froth.
+- **`dither()`** in sky, haze and clouds hides colour bands. It looks pointless; leave it.
+- **The apron** (`Meshes.buildings`, `Meshes.PARKED`) is on flat ground at sea level, which its
+  shadows assume. Parked aircraft stand by `AircraftModels.stance` (legs at full length), not by
+  the flight model's resting height, which would sink their wheels.
 - **Terrain grids are snapped to twice their own spacing** and drawn finest first. The
   stencil's low 7 bits hold 127 - level, so a coarser grid only draws where no finer one
   did; bit 0x80 stops the shadow darkening a pixel twice. Unsnapped grids make hills swim.

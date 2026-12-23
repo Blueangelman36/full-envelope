@@ -151,6 +151,11 @@ float fogAmount(vec3 rel) {
     float od = uFogDensity * exp(-uCamY / 2200.0) * dist * f;
     return 1.0 - exp(-od);
 }
+// Less than one step of the screen's brightness, different at each pixel: without it the
+// smooth sky shows as rings, each one step darker than the next.
+float dither() {
+    return (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0;
+}
 vec3 applyFog(vec3 col, vec3 rel) {
     return mix(col, fogColor(normalize(rel)), fogAmount(rel));
 }
@@ -170,29 +175,59 @@ float sunThroughClouds(vec2 en, float height) {
 }
 """
 
+    /** Smooth noise from a table, for everything drawn per pixel that needs it. */
+    const val TNOISE_GLSL = """
+uniform sampler2D uNoise;
+// Four smooth noises at once, in patches one unit across, from a 240 x 240 table of random
+// numbers (Meshes.noiseTable): one texture read, where working it out took four hashes each.
+vec4 tnoise(vec2 q) {
+    vec2 i = floor(q);
+    vec2 f = q - i;
+    f = f * f * (3.0 - 2.0 * f);
+    return textureLod(uNoise, (i + f + 0.5) / 240.0, 0.0);
+}
+"""
+
+    /** At the back of everything: drawn after the ground, so only where the sky shows. */
     const val SKY_VS = HEAD + """
 layout(location = 0) in vec2 aPos;
 out vec2 vNdc;
 void main() {
     vNdc = aPos;
-    gl_Position = vec4(aPos, 0.9999, 1.0);
+    gl_Position = vec4(aPos, 1.0, 1.0);
 }
 """
 
-    const val SKY_FS = HEAD + ATMOS_GLSL + """
+    const val SKY_FS = HEAD + ATMOS_GLSL + TNOISE_GLSL + """
 in vec2 vNdc;
 uniform mat4 uInvViewProj;
+uniform vec2 uCamEn; // the camera's place, metres east and north
 out vec4 frag;
 void main() {
     vec4 far = uInvViewProj * vec4(vNdc, 1.0, 1.0);
     vec3 dir = normalize(far.xyz / far.w);
     vec3 col = dir.y + uDip < 0.0 ? fogColor(dir) : skyColor(dir);
+    float toSun = max(dot(dir, uSunDir), 0.0);
+    float sun = smoothstep(0.99975, 0.99990, toSun);
+    if (dir.y > 0.03 && uCamY < 8800.0) {
+        // Cirrus: ice cloud 9.5 km up, combed out into streaks by the wind. Gone by the time
+        // you climb to it.
+        vec2 at = uCamEn + vec2(dir.x, -dir.z) * ((9500.0 - uCamY) / dir.y);
+        vec2 c = vec2(at.x * 0.8 + at.y * 0.6, at.y * 0.8 - at.x * 0.6) / vec2(11000.0, 2600.0) + 60.0;
+        vec4 broad = tnoise(c * 0.45);
+        c += (broad.zw - 0.5) * vec2(0.8, 2.2);
+        float wisps = 0.5 * tnoise(c).x + 0.3 * tnoise(c * vec2(2.0, 3.1)).y + 0.2 * tnoise(c * vec2(3.0, 8.3)).z;
+        float ice = smoothstep(0.36, 0.80, wisps) * smoothstep(0.35, 0.72, broad.x);
+        ice *= smoothstep(0.03, 0.22, dir.y) * (1.0 - smoothstep(6000.0, 8800.0, uCamY));
+        vec3 white = mix(vec3(1.0), uSunCol, 0.55) * (0.92 + 0.35 * pow(toSun, 8.0));
+        col = mix(col, white, 0.55 * ice);
+        sun *= 1.0 - 0.5 * ice;
+    }
     // A milky band just above the horizon, thinning out as you climb.
     float above = max(dir.y + uDip, 0.0);
     col = mix(col, fogColor(dir) * 1.03, exp(-above * 40.0) * 0.5);
-    float s = max(dot(dir, uSunDir), 0.0);
-    col += mix(vec3(1.0), uSunCol, 0.6) * smoothstep(0.99975, 0.99990, s) * 4.0;
-    frag = vec4(col, 1.0);
+    col += mix(vec3(1.0), uSunCol, 0.6) * sun * 4.0;
+    frag = vec4(col + dither(), 1.0);
 }
 """
 
@@ -246,10 +281,11 @@ void main() {
      * it exact, for patterns too fine for vWorld (whose steps reach 6 cm at 1,000 km).
      * What is drawn from it must look the same 48 km on: fields 400 m and roads 2400 m
      * (field numbers taken mod 120), crop rows 5 m, and noise in patches of 25, 20, 12.5
-     * and 5 m, whose 240-patch table then repeats a whole number of times. Everything
+     * and 5 m, whose 240-patch table then repeats a whole number of times, and the 240 m
+     * square of treetops (uTrees: which way each crown faces, its height, its tone). Everything
      * broader, and lakes, mountains and cloud shadows, uses the unwrapped vWorld.
      */
-    const val TERRAIN_FS = HEAD + NOISE_GLSL + TERRAIN_GLSL + ATMOS_GLSL + CLOUD_SHADE_GLSL + """
+    const val TERRAIN_FS = HEAD + NOISE_GLSL + TERRAIN_GLSL + ATMOS_GLSL + CLOUD_SHADE_GLSL + TNOISE_GLSL + """
 in vec3 vRel;
 in vec3 vNormal;
 in vec2 vWrap;
@@ -258,15 +294,7 @@ in float vHeight;
 in vec2 vBend;
 in float vMountain;
 out vec4 frag;
-uniform sampler2D uNoise;
-// Four smooth noises at once, in patches one unit across, from a 240 x 240 table of random
-// numbers (Meshes.noiseTable): one texture read, where working it out took four hashes each.
-vec4 tnoise(vec2 q) {
-    vec2 i = floor(q);
-    vec2 f = q - i;
-    f = f * f * (3.0 - 2.0 * f);
-    return textureLod(uNoise, (i + f + 0.5) / 240.0, 0.0);
-}
+uniform sampler2D uTrees;
 vec3 fieldColour(float k) {
     if (k < 0.22) return vec3(0.33, 0.42, 0.22);
     if (k < 0.40) return vec3(0.29, 0.38, 0.20);
@@ -290,6 +318,8 @@ void main() {
     // Fields. Where a pixel covers a good part of one, only their average colour: single
     // samples of such small squares sparkle as the camera moves (and cost time).
     vec3 col = vec3(0.398, 0.430, 0.260);
+    vec4 trees = texture(uTrees, p / 240.0);
+    float treeK = 0.0; // how much of this pixel is trees, lit as crowns below
     float fieldWood = 0.0;
     float road = 0.0;
     float fieldVis = 1.0 - smoothstep(70.0, 320.0, px);
@@ -328,7 +358,8 @@ void main() {
         if (px < 9.0 && e < 13.0) {
             float crown = tnoise(p / 20.0).x + 0.5 * tnoise(land / 60.0).y;
             crown = smoothstep(0.82, 0.90, crown - 0.03 * max(e - 3.0, 0.0)) * (1.0 - smoothstep(4.0, 9.0, px));
-            field = mix(field, vec3(0.13, 0.20, 0.10) * (0.7 + 0.6 * tnoise(p / 5.0).z), crown);
+            field = mix(field, vec3(0.13, 0.20, 0.10) * mix(0.35, 1.65, trees.b), crown);
+            treeK = crown;
         }
         field *= 1.0 - 0.05 * smoothstep(12.0, 50.0, px);
         col = mix(col, field, fieldVis);
@@ -341,28 +372,40 @@ void main() {
 
     // Woods: ragged patches, more of them on slopes, and the odd whole field.
     float wn = 0.5 * tnoise(land / 1600.0).x + 0.25 * tnoise(land / 800.0).y + 0.125 * tnoise(land / 400.0).z;
-    float woodK = smoothstep(0.55, 0.59, wn + slope * 0.8);
+    // Up close the edge of a wood is the edge of its outermost crowns.
+    float close = 1.0 - smoothstep(2.0, 8.0, px);
+    wn += slope * 0.8 + 0.022 * (trees.b - 0.5) * close;
+    float woodK = smoothstep(mix(0.55, 0.563, close), mix(0.59, 0.577, close), wn);
     woodK = max(woodK, fieldWood);
-    // The crowns average 0.5, so the wood is as bright up close as where they are too small
-    // to draw; any difference shows as hard-edged triangles on far slopes.
-    float canopyVis = 1.0 - smoothstep(1.5, 6.0, px);
-    vec3 wood = vec3(0.13, 0.21, 0.10);
-    if (canopyVis > 0.0) {
-        float crowns = tnoise(p / 12.5).x * tnoise(p / 25.0).y * 2.0;
-        wood *= 1.0 + 0.80 * (crowns - 0.5) * canopyVis;
-    }
+    // The treetops' height averages 0.5, so the wood is as bright up close as where they are
+    // too small to draw; any difference shows as hard-edged triangles on far slopes.
+    vec3 wood = vec3(0.13, 0.21, 0.10) * mix(0.25, 1.75, trees.b);
+    wood *= mix(vec3(0.86, 0.92, 0.98), vec3(1.14, 1.08, 1.02), trees.a);
     col = mix(col, wood, woodK);
+    treeK = max(treeK, woodK);
 
     // The airfield itself is mown grass: no crops, hedges or trees by the runway.
     if (dRun < 1000.0) {
         vec3 grass = vec3(0.32, 0.41, 0.21) * (0.90 + 0.20 * tnoise(land / 60.0).x);
-        col = mix(grass, col, smoothstep(550.0, 1000.0, dRun));
+        // Mown up and down the runway in strips, each lying the other way from the last.
+        float strip = smoothstep(-0.25, 0.25, sin(vWorld.x * 0.2243995));
+        grass *= 1.0 + 0.075 * (strip - 0.5) * (1.0 - smoothstep(4.0, 12.0, px));
+        // Drier in places, and worn along the edges of the tarmac.
+        float dry = smoothstep(0.55, 0.85, 0.6 * tnoise(land / 140.0).y + 0.4 * tnoise(land / 33.0).z);
+        grass = mix(grass, vec3(0.45, 0.44, 0.27), 0.45 * dry);
+        float away = smoothstep(550.0, 1000.0, dRun);
+        col = mix(grass, col, away);
+        treeK *= away;
     }
 
     // No road crosses the airfield (which repeats with the pattern).
     vec2 q = mod(p + 24000.0, 48000.0) - 24000.0;
     bool airfield = abs(q.x) < 900.0 && q.y > -3400.0 && q.y < 400.0;
-    if (!airfield) col = mix(col, vec3(0.40, 0.39, 0.36), road * (1.0 - mreg) * (1.0 - smoothstep(0.3, 0.5, lake)));
+    if (!airfield) {
+        road *= (1.0 - mreg) * (1.0 - smoothstep(0.3, 0.5, lake));
+        col = mix(col, vec3(0.40, 0.39, 0.36), road);
+        treeK *= 1.0 - road;
+    }
 
     // Mountain country: forest low down, alpine meadow higher, rock on steep slopes, snow
     // on top. Each only where it can appear, to keep the cost per pixel down.
@@ -370,7 +413,18 @@ void main() {
         float m6 = tnoise(land / 600.0).w;
         vec3 meadow = vec3(0.42, 0.44, 0.28) * (0.9 + 0.2 * m6);
         vec3 wild = mix(wood, meadow, smoothstep(1400.0, 1900.0, vHeight + 250.0 * m6));
-        col = mix(col, wild, smoothstep(0.15, 0.45, mreg));
+        float high = smoothstep(0.15, 0.45, mreg);
+        col = mix(col, wild, high);
+        treeK = mix(treeK, 1.0 - smoothstep(1400.0, 1900.0, vHeight + 250.0 * m6), high);
+        // Gullies and spurs too small for the grid, as slopes for the light to fall on. Each
+        // size goes where a pixel is too big for it.
+        vec2 g = (tnoise(land / 330.0).xy - 0.5) * 0.9 * (1.0 - smoothstep(60.0, 160.0, px));
+        g += (tnoise(land / 110.0).yz - 0.5) * 0.8 * (1.0 - smoothstep(20.0, 55.0, px));
+        if (px < 18.0) g += (tnoise(land / 37.0).zw - 0.5) * 0.6 * (1.0 - smoothstep(7.0, 18.0, px));
+        if (px < 5.0) g += (tnoise(p / 12.5).xw - 0.5) * 0.45 * (1.0 - smoothstep(2.0, 5.0, px));
+        // More on steep ground than on meadow.
+        n = normalize(n + vec3(g.x, 0.0, g.y) * high * (0.35 + 1.5 * smoothstep(0.05, 0.35, slope)));
+        slope = mix(slope, 1.0 - n.y, 0.6);
     }
     if (slope > 0.2) {
         // Rock is patterned across the face of the slope (along it and by height, in bands),
@@ -378,13 +432,17 @@ void main() {
         float r2 = tnoise(land / 200.0).x;
         vec2 face = vec2(abs(n.x) > abs(n.z) ? land.y : land.x, vHeight * 2.2);
         float strata = tnoise(face / vec2(160.0, 60.0)).y * 0.6 + tnoise(face / vec2(40.0, 24.0)).z * 0.4;
-        vec3 rock = vec3(0.47, 0.45, 0.42) * (0.70 + 0.5 * strata + 0.1 * r2);
-        col = mix(col, rock, smoothstep(0.28, 0.45, slope + 0.12 * (r2 - 0.5) + 0.10 * (strata - 0.5)));
+        vec3 rock = mix(vec3(0.50, 0.46, 0.40), vec3(0.42, 0.42, 0.43), smoothstep(0.35, 0.65, tnoise(land / 900.0).z));
+        rock *= 0.74 + 0.42 * strata + 0.1 * r2;
+        float bare = smoothstep(0.27, 0.37, slope + 0.12 * (r2 - 0.5) + 0.16 * (strata - 0.5));
+        col = mix(col, rock, bare);
+        treeK *= 1.0 - bare;
     }
     if (vHeight > 1900.0) {
         float snowLine = 2250.0 + 300.0 * tnoise(land / 1200.0).y;
-        float snow = smoothstep(snowLine, snowLine + 150.0, vHeight) * (1.0 - smoothstep(0.42, 0.62, slope));
+        float snow = smoothstep(snowLine, snowLine + 260.0, vHeight + 260.0 * (tnoise(land / 90.0).x - 0.5)) * (1.0 - smoothstep(0.34, 0.50, slope));
         col = mix(col, vec3(0.93, 0.95, 0.98), snow);
+        treeK *= 1.0 - snow;
     }
 
     // Broad variation in light and colour, then fine grain up close.
@@ -392,23 +450,36 @@ void main() {
     if (px < 3.0) col *= 1.0 + (tnoise(p / 25.0).z - 0.5) * 0.16 * (1.0 - smoothstep(0.5, 3.0, px));
 
     // Sunlight on the slopes, scaled so flat ground at midday keeps its colour.
+    n = normalize(n + vec3(trees.r - 0.5, 0.0, trees.g - 0.5) * 1.9 * treeK);
     float diff = max(dot(n, uSunDir), 0.0);
     float sunlit = sunThroughClouds(vWorld, vHeight);
     col *= 0.48 * uSkyLight + 0.72 * uSunCol * diff * sunlit;
 
     // Lakes: the sky reflected, more so at a glancing angle, and the sun's glint.
-    if (lake > 0.45) {
+    if (lake > 0.12) {
+        // A strip of sand, wet and darker at the water's edge.
+        vec3 sand = vec3(0.56, 0.51, 0.39) * (0.92 + 0.16 * tnoise(land / 45.0).x) * mix(1.0, 0.72, smoothstep(0.36, 0.46, lake));
+        float shore = lake + 0.10 * (tnoise(land / 160.0).y - 0.5);
+        col = mix(col, sand * (0.48 * uSkyLight + 0.72 * uSunCol * uSunDir.y * sunlit), smoothstep(0.27, 0.33, shore));
+    }
+    if (lake > 0.42) {
         vec3 v = normalize(vRel);
-        vec2 ripple = tnoise(p / 5.0).xy - 0.5;
-        vec3 wn2 = normalize(vec3(ripple.x * 0.06, 1.0, ripple.y * 0.06));
-        vec3 r = reflect(v, wn2);
-        float fres = 0.03 + 0.97 * pow(1.0 - max(-v.y, 0.0), 5.0);
-        vec3 water = mix(vec3(0.04, 0.10, 0.13) * uSkyLight, skyColor(r), fres);
-        water += uSunCol * sunlit * pow(max(dot(r, uSunDir), 0.0), 400.0) * 5.0;
-        col = mix(col, water, smoothstep(0.45, 0.6, lake));
+        // Where a breeze ruffles the water it shows more of the sky overhead, and less of the
+        // pale sky near the horizon that calm water mirrors.
+        float wind = smoothstep(0.30, 0.70, 0.6 * tnoise(land / vec2(1100.0, 420.0)).x + 0.4 * tnoise(land / vec2(310.0, 150.0)).y);
+        vec2 ripple = (tnoise(p / 5.0).xy - 0.5) * (1.0 - smoothstep(1.0, 5.0, px)) + (tnoise(p / 20.0).zw - 0.5) * 0.7 * (1.0 - smoothstep(4.0, 20.0, px));
+        ripple *= 0.05 + 0.13 * wind;
+        vec3 r = reflect(v, normalize(vec3(ripple.x, 1.0, ripple.y)));
+        r = normalize(r + vec3(0.0, 0.16 * wind, 0.0));
+        float fres = 0.03 + 0.97 * pow(1.0 - max(-v.y, 0.0), 5.0) * (1.0 - 0.45 * wind);
+        // Pale green over the sand, then dark.
+        vec3 deep = mix(vec3(0.17, 0.27, 0.24), vec3(0.035, 0.095, 0.125), smoothstep(0.45, 0.95, lake));
+        vec3 water = mix(deep * uSkyLight * (0.6 + 0.4 * sunlit), skyColor(r), fres);
+        water += uSunCol * sunlit * pow(max(dot(r, uSunDir), 0.0), mix(420.0, 70.0, wind)) * mix(4.0, 0.9, wind);
+        col = mix(col, water, smoothstep(0.42, 0.50, lake));
     }
 
-    frag = vec4(applyFog(col, vRel), 1.0);
+    frag = vec4(applyFog(col, vRel) + dither(), 1.0);
 }
 """
 
@@ -438,6 +509,20 @@ in vec2 vWorld;
 in vec3 vRel;
 flat in float vKind;
 out vec4 frag;
+// The runway's number as a pilot landing on it reads it: q in metres from the middle of the
+// two figures, right and up. Each is 5 m wide and 16 m tall, in strokes 1.2 m thick.
+bool bar(vec2 q, float x0, float x1, float y0, float y1) {
+    return q.x > x0 && q.x < x1 && q.y > y0 && q.y < y1;
+}
+bool number(vec2 q, bool south) {
+    bool left = q.x < 0.0;
+    vec2 f = vec2(q.x + (left ? 6.5 : -1.5), q.y + 8.0);
+    if (!south && left) return bar(f, 1.9, 3.1, 0.0, 16.0); // the 1 of 18
+    if (bar(f, 0.0, 5.0, 0.0, 1.6) || bar(f, 0.0, 5.0, 7.2, 8.8) || bar(f, 0.0, 5.0, 14.4, 16.0)) return true;
+    if (bar(f, 3.8, 5.0, 0.0, 8.8)) return true;
+    if (bar(f, 3.8, 5.0, 8.8, 16.0)) return left || !south; // 3 and 8, not 6
+    return bar(f, 0.0, 1.2, 0.0, 16.0) && !left; // 6 and 8, not 3
+}
 void main() {
     float x = vLocal.x;
     float y = vLocal.y;
@@ -456,9 +541,14 @@ void main() {
         col = vec3(0.50, 0.50, 0.48) * grain;
         vec2 g = abs(fract(vLocal / 7.5 + 0.5) - 0.5) * 7.5;
         if (min(g.x, g.y) < 0.1 && dist < 600.0) col *= 0.82;
+        // Lines to follow in to the parking places (Meshes.PARKED).
+        float d = min(min(abs(x - 760.0), abs(x - 786.0)), min(abs(x - 812.0), abs(x - 950.0)));
+        if (d < 0.18 && y < 133.0) col = vec3(0.80, 0.64, 0.12);
         col *= 1.0 - 0.15 * smoothstep(0.6, 0.8, fnoise(vLocal / 14.0));
     } else {
-        col = vec3(0.21, 0.21, 0.22) * grain;
+        // Laid in lanes, some newer and darker than others.
+        col = vec3(0.21, 0.21, 0.22) * grain * (0.90 + 0.20 * fhash(vec2(floor((y + 22.5) / 7.5), floor((x + 60.0) / 520.0))));
+        if (dist < 900.0 && abs(fract((y + 22.5) / 7.5 + 0.5) - 0.5) * 7.5 < 0.06) col *= 0.75;
         // Rubber from touchdowns at both ends.
         float tyre = (smoothstep(250.0, 400.0, x) * (1.0 - smoothstep(700.0, 1000.0, x))
             + smoothstep(2000.0, 2300.0, x) * (1.0 - smoothstep(2600.0, 2750.0, x)))
@@ -472,6 +562,8 @@ void main() {
         }
         if (((x > 400.0 && x < 460.0) || (x > 2540.0 && x < 2600.0)) && ay > 5.0 && ay < 9.5) white = true;
         if (((x > 150.0 && x < 172.0) || (x > 2828.0 && x < 2850.0)) && ay > 5.0 && ay < 8.0) white = true;
+        if (abs(x - 78.0) < 9.0 && number(vec2(y, x - 78.0), true)) white = true;
+        if (abs(x - 2922.0) < 9.0 && number(vec2(-y, 2922.0 - x), false)) white = true;
         if (x < 0.0 || x > 3000.0) col = vec3(0.33, 0.33, 0.32) * grain;
         if (white) col = vec3(0.86) * grain * (0.9 + 0.1 * fnoise(vLocal * 0.7));
     }
@@ -521,7 +613,21 @@ uniform vec4 uSkin; // panel size (m), wing sweep, gloss, wear
 uniform float uTwoGreys;
 uniform float uAlpha;
 uniform vec3 uGround;
+uniform highp sampler2DShadow uShadow; // see DEPTH_VS
+uniform mat4 uLight;
+uniform float uShadowTexel; // metres; 0 where nothing casts shadows on this
 out vec4 frag;
+// How much sun gets past the rest of the aircraft: 1 none in the way, 0 in its shadow.
+float sunReaches(vec3 n) {
+    if (uShadowTexel <= 0.0) return 1.0;
+    // Looked up a little above the surface, or it would shade itself in stripes.
+    vec3 q = (uLight * vec4(vRel + n * uShadowTexel * 2.5, 1.0)).xyz * 0.5 + 0.5;
+    vec2 o = vec2(0.45, 1.1) / 1024.0;
+    return 0.25 * (textureLod(uShadow, vec3(q.xy + vec2(o.x, o.y), q.z), 0.0)
+        + textureLod(uShadow, vec3(q.xy + vec2(-o.y, o.x), q.z), 0.0)
+        + textureLod(uShadow, vec3(q.xy + vec2(-o.x, -o.y), q.z), 0.0)
+        + textureLod(uShadow, vec3(q.xy + vec2(o.y, -o.x), q.z), 0.0));
+}
 vec3 envColor(vec3 d) {
     if (d.y >= 0.0) return skyColor(d);
     return mix(fogColor(d), uGround, smoothstep(0.0, 0.3, -d.y));
@@ -592,14 +698,15 @@ void main() {
         }
         vec3 l = uSunDir;
         vec3 sunCol = uSunCol;
-        float diff = max(dot(n, l), 0.0);
-        vec3 hemi = mix(uGround * 1.9, uZenith * 0.6 + uHorizon * 0.5, 0.5 + 0.5 * n.y);
+        float shade = sunReaches(n);
+        float diff = max(dot(n, l), 0.0) * shade;
+        vec3 hemi = mix(uGround * 2.5, uZenith * 0.6 + uHorizon * 0.5, 0.5 + 0.5 * n.y);
         // Light from the whole sky is paler than the sky overhead; unmixed, it turned grey paint blue.
         hemi = mix(vec3(dot(hemi, vec3(0.3, 0.5, 0.2))), hemi, 0.5);
         col = albedo * (hemi * 0.75 + sunCol * diff * 0.85);
         vec3 h = normalize(l + v);
         float spec = pow(max(dot(n, h), 0.0), mix(12.0, 160.0, gloss)) * gloss * 1.5;
-        spec *= step(0.0, dot(n, l));
+        spec *= step(0.0, dot(n, l)) * shade;
         float fres = pow(1.0 - max(dot(n, v), 0.0), 5.0);
         vec3 env = envColor(reflect(-v, n));
         col += sunCol * spec + env * (0.04 + 0.96 * fres) * gloss * 0.85;
@@ -640,55 +747,96 @@ void main() {
 """
 
     /**
-     * Cloud puffs: billboards that always face the camera, shaded as if each were a ball
-     * lit by the sun, with ragged edges. Curvature lowers the distant ones.
+     * The aircraft as the sun sees it, distances only, into a square map that LIT_FS reads
+     * (uShadow), so that fins, wings and engines throw shadows on the rest of it. uLight is
+     * the same matrix in both: from camera-relative metres to the map, -1 to 1.
+     */
+    const val DEPTH_VS = HEAD + """
+layout(location = 0) in vec3 aPos;
+uniform mat4 uModel;
+uniform mat4 uLight;
+void main() {
+    gl_Position = uLight * (uModel * vec4(aPos, 1.0));
+}
+"""
+
+    const val DEPTH_FS = HEAD + """
+void main() {
+}
+"""
+
+    /**
+     * Cloud puffs: billboards that always face the camera, heaped into clouds by
+     * Meshes.cloudTile. Each is lit partly as a ball and partly as the piece of its cloud's
+     * outside that it is (aLump), so a cloud has one bright side and one dark, with a flat
+     * grey base. Curvature lowers the distant ones.
      */
     const val CLOUD_VS = HEAD + """
 layout(location = 0) in vec3 aCenter;
 layout(location = 1) in vec2 aCorner;
-layout(location = 2) in vec2 aSizeShade;
+layout(location = 2) in vec3 aSizeSeedRise; // radius, a number of its own, height over the base
+layout(location = 3) in vec3 aLump;
 uniform mat4 uView;
 uniform mat4 uProj;
 uniform mat4 uModel;
 out vec2 vCorner;
-out float vShade;
 out vec3 vRel;
+out vec3 vLump;
+out float vRise;
+flat out float vSeed;
 void main() {
     vec4 rel = uModel * vec4(aCenter, 1.0);
     rel.y -= dot(rel.xz, rel.xz) / 12742000.0;
     vRel = rel.xyz;
     vec4 eye = uView * rel;
-    eye.xy += aCorner * aSizeShade.x;
+    vec2 off = aCorner * aSizeSeedRise.x;
+    eye.xy += off;
     vCorner = aCorner;
-    vShade = aSizeShade.y;
+    vSeed = aSizeSeedRise.y;
+    vRise = aSizeSeedRise.z + off.x * uView[1][0] + off.y * uView[1][1];
+    vLump = mat3(uView) * (mat3(uModel) * aLump);
     gl_Position = uProj * eye;
 }
 """
 
-    const val CLOUD_FS = HEAD + NOISE_GLSL + ATMOS_GLSL + """
+    const val CLOUD_FS = HEAD + ATMOS_GLSL + TNOISE_GLSL + """
 in vec2 vCorner;
-in float vShade;
 in vec3 vRel;
+in vec3 vLump;
+in float vRise;
+flat in float vSeed;
 uniform vec3 uSunView;
 out vec4 frag;
 void main() {
     float r2 = dot(vCorner, vCorner);
     if (r2 > 1.0) discard;
-    float r = sqrt(r2);
-    vec3 ball = vec3(vCorner, sqrt(1.0 - r2));
-    float lit = max(dot(ball, uSunView), 0.0);
-    float rag = fnoise(vCorner * 3.0 + vShade * 37.0) + 0.5 * fnoise(vCorner * 7.0 + vShade * 11.0);
-    float a = 1.0 - smoothstep(0.30, 0.95, r + 0.22 * (rag - 0.75));
-    vec3 shadowSide = mix(vec3(0.55, 0.59, 0.67) * uSkyLight, uZenith * 0.5 + 0.35 * uSkyLight, 0.3);
-    vec3 col = mix(shadowSide, mix(vec3(1.0), uSunCol, 0.5), clamp((0.25 + 0.75 * lit) * vShade, 0.0, 1.0));
-    // Sunlight coming through: clouds near the sun are brighter than the sky, thin edges most.
+    vec2 q = vCorner * 1.7 + vec2(vSeed * 97.0, vSeed * 41.0) + 8.0;
+    vec4 n1 = tnoise(q);
+    vec4 n2 = tnoise(q * 2.6);
+    vec4 n3 = tnoise(q * 6.1);
+    float rag = 0.50 * n1.x + 0.30 * n2.x + 0.20 * n3.x - 0.5;
+    float a = 1.0 - smoothstep(0.48, 0.86, sqrt(r2) + 0.95 * rag);
+    a *= smoothstep(-20.0, 45.0, vRise + 160.0 * rag);
+    if (a < 0.004) discard;
+    // Billows: the ball's own roundness, dented by the same noise that frays its edge.
+    vec2 dents = (n2.yz - 0.5) * 1.1 + (n3.yz - 0.5) * 0.7;
+    vec3 ball = vec3(vCorner + dents, sqrt(1.0 - r2) + 0.15);
+    vec3 n = normalize(normalize(ball) * 0.75 + vLump);
+    float lit = smoothstep(-0.55, 0.85, dot(n, uSunView));
+    // Little light gets down to the base of a tall cloud.
+    float depth = 0.45 + 0.55 * smoothstep(-40.0, 650.0, vRise);
+    vec3 shadowSide = mix(vec3(0.61, 0.65, 0.73) * uSkyLight, uZenith * 0.5 + 0.35 * uSkyLight, 0.3);
+    vec3 col = mix(mix(shadowSide, shadowSide * (0.4 + 0.6 * uSunCol), 0.6) * (0.80 + 0.25 * depth), mix(vec3(1.0), uSunCol, 0.5) * 1.02, lit * depth + 0.12 * (1.0 - depth));
+    // Sunlight coming through: clouds near the sun are brighter than the sky, their thin rims
+    // most. The cloud's own rim, not each puff's, or it would look like froth.
+    float rim = 1.0 - smoothstep(0.1, 0.75, abs(vLump.z));
     float toSun = max(dot(normalize(vRel), uSunDir), 0.0);
-    col += uSunCol * (0.22 * pow(toSun, 3.0) + 0.55 * pow(toSun, 10.0) * (1.0 - 0.8 * a));
+    col += uSunCol * (0.16 * pow(toSun, 3.0) + (0.10 + 0.25 * rim) * pow(toSun, 10.0));
     float fog = fogAmount(vRel);
     col = mix(col, fogColor(normalize(vRel)), fog);
     a *= 1.0 - 0.85 * fog;
     a *= smoothstep(40.0, 250.0, length(vRel));
-    frag = vec4(col, a * 0.92);
+    frag = vec4(col + dither(), a * 0.96);
 }
 """
 

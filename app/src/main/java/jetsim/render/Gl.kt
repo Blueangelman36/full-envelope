@@ -85,9 +85,9 @@ object Gl {
 
     /**
      * A picture, [size] square, values 0 to 1, that repeats in both directions: one channel,
-     * smoothed when shrunk, or four ([rgba]), read only at full size.
+     * or four ([rgba]). It is smoothed when shrunk, unless it is only read at full size ([shrinks] false).
      */
-    fun repeatingMap(values: FloatArray, size: Int, rgba: Boolean = false): Int {
+    fun repeatingMap(values: FloatArray, size: Int, rgba: Boolean = false, shrinks: Boolean = true): Int {
         val ids = IntArray(1)
         GLES30.glGenTextures(1, ids, 0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, ids[0])
@@ -98,12 +98,37 @@ object Gl {
             GLES30.GL_TEXTURE_2D, 0, if (rgba) GLES30.GL_RGBA8 else GLES30.GL_R8, size, size, 0,
             if (rgba) GLES30.GL_RGBA else GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE, bytes,
         )
-        if (!rgba) GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, if (rgba) GLES30.GL_LINEAR else GLES30.GL_LINEAR_MIPMAP_LINEAR)
+        if (shrinks) GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, if (shrinks) GLES30.GL_LINEAR_MIPMAP_LINEAR else GLES30.GL_LINEAR)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_REPEAT)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_REPEAT)
         return ids[0]
+    }
+
+    /**
+     * A square picture of distances from the sun, to find what lies in shadow: the texture and
+     * the framebuffer that draws into it, or null where the phone can't. Reading it compares,
+     * giving 1 in the sun and 0 in shadow, smoothed between neighbours.
+     */
+    fun shadowMap(size: Int): Pair<Int, Int>? {
+        val tex = IntArray(1)
+        GLES30.glGenTextures(1, tex, 0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex[0])
+        GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_DEPTH_COMPONENT24, size, size, 0, GLES30.GL_DEPTH_COMPONENT, GLES30.GL_UNSIGNED_INT, null)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_COMPARE_MODE, GLES30.GL_COMPARE_REF_TO_TEXTURE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_COMPARE_FUNC, GLES30.GL_LEQUAL)
+        val fbo = IntArray(1)
+        GLES30.glGenFramebuffers(1, fbo, 0)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fbo[0])
+        GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_DEPTH_ATTACHMENT, GLES30.GL_TEXTURE_2D, tex[0], 0)
+        val ok = GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) == GLES30.GL_FRAMEBUFFER_COMPLETE
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        return if (ok) Pair(tex[0], fbo[0]) else null
     }
 
     /** Like [Mesh], but with an index buffer, so shared vertices run the vertex shader once (terrain). */
@@ -123,10 +148,11 @@ object Gl {
             GLES30.glBindVertexArray(0)
         }
 
-        fun draw() {
+        /** Draws all of it, or one of [parts] equal runs of its indices. */
+        fun draw(part: Int = 0, parts: Int = 1) {
             if (count == 0) return
             GLES30.glBindVertexArray(vao)
-            GLES30.glDrawElements(GLES30.GL_TRIANGLES, count, GLES30.GL_UNSIGNED_SHORT, 0)
+            GLES30.glDrawElements(GLES30.GL_TRIANGLES, count / parts, GLES30.GL_UNSIGNED_SHORT, count / parts * part * 2)
         }
     }
 

@@ -1,7 +1,12 @@
 package jetsim.render
 
 import jetsim.physics.AircraftSpec
+import jetsim.physics.Quat
 import jetsim.physics.Vec3
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * How an aircraft's paint is drawn close up (see the skin part of Shaders.LIT_FS): the size
@@ -20,13 +25,47 @@ class AircraftModel(
     val skin: SkinStyle,
     val flameWidth: Double = 1.0,
     val flameLength: Double = 1.0,
-)
+) {
+    /** Every point of it is within this of its centre of gravity (metres). */
+    val radius: Double by lazy {
+        parts.maxOf { p -> (p.mesh.indices step 10).maxOfOrNull { i -> Vec3(p.mesh[i].toDouble(), p.mesh[i + 1].toDouble(), p.mesh[i + 2].toDouble()).length() } ?: 0.0 }
+    }
+}
 
 object AircraftModels {
     /** The model for [spec], about its centre of gravity. */
     fun build(spec: AircraftSpec): AircraftModel {
         val m = onDrawing(spec.onDrawing())
         return AircraftModel(m.parts.map { it.movedBy(-spec.cgOnDrawing) }, m.skin, m.flameWidth, m.flameLength)
+    }
+
+    /**
+     * How [spec] stands on level ground at sea level facing west: its centre of gravity's z, and
+     * its attitude. From the wheels as drawn, with the legs at full length, not from the flight
+     * model, whose springs give 0.12 to 0.26 m under the weight: the wheels would be in the ground.
+     */
+    fun stance(spec: AircraftSpec): Pair<Double, Quat> {
+        val nose = spec.gear.maxBy { it.position.x }.position
+        val main = spec.gear.minBy { it.position.x }.position
+        val pitch = atan2(nose.z - main.z, nose.x - main.x)
+        return main.x * sin(pitch) - main.z * cos(pitch) to Quat.fromEuler(0.0, pitch, -PI / 2)
+    }
+
+    /** [model] standing with its wheels down, as one mesh that doesn't move. */
+    fun parked(model: AircraftModel): FloatArray {
+        val out = MeshBuilder()
+        for (p in model.parts) {
+            if (p.kind in setOf(PartKind.NOZZLE_GLOW, PartKind.STROBES, PartKind.PYLON, PartKind.COCKPIT)) continue
+            // The gear doors hang open; everything else is as it was built.
+            val angle = if (p.kind == PartKind.NOSE_DOOR || p.kind == PartKind.MAIN_DOOR) p.travel else 0.0
+            val turn = p.axis.normalized() * sin(angle / 2)
+            val q = Quat(cos(angle / 2), turn.x, turn.y, turn.z)
+            for (i in p.mesh.indices step 10) {
+                fun v(at: Int) = Vec3(p.mesh[i + at].toDouble(), p.mesh[i + at + 1].toDouble(), p.mesh[i + at + 2].toDouble())
+                out.vertex(p.pivot + q.rotate(v(0) - p.pivot), q.rotate(v(3)), p.mesh.copyOfRange(i + 6, i + 10))
+            }
+        }
+        return out.build()
     }
 
     private fun Part.movedBy(d: Vec3): Part {
