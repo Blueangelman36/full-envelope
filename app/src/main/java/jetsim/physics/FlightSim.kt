@@ -116,6 +116,8 @@ class FlightSim(val spec: AircraftSpec) {
         const val RUNWAY_LENGTH_M = 3000.0
         const val RUNWAY_WIDTH_M = 45.0
         private const val G = Atmosphere.G0
+        /** How hot the air at the compressor may get at full power, over a standard day's 288 K. */
+        private const val THETA_BREAK = 1.07
         /** Seconds for the flaps to go fully out, speed brake fully open. Gear: [AircraftSpec.gearTravelS]. */
         const val FLAP_TRAVEL_S = 3.0
         const val SPEED_BRAKE_TRAVEL_S = 1.5
@@ -158,10 +160,23 @@ class FlightSim(val spec: AircraftSpec) {
             }
             val sigma = atm.density / Atmosphere.SEA_LEVEL_DENSITY
             val lapse = Math.pow(sigma, 0.7)
-            val ram = ramFactor(spec, mach)
+            val ram = ramFactor(spec, mach) * hotFactor(spec, mach, atm)
             val thrustDry = spec.thrustIdleN + (spec.thrustDryN - spec.thrustIdleN) * dry
             val thrustWet = (spec.thrustWetN - spec.thrustDryN) * wet
             return (thrustDry + thrustWet) * lapse * ram
+        }
+
+        /**
+         * What is left of the thrust once the air arriving at the compressor is too hot. A fighter's
+         * engine holds full power only up to a certain temperature there; past it, the fuel has to
+         * be cut back to save the turbine (Mattingly's "theta break"). Low down that comes near
+         * Mach 0.6, in the cold at 45,000 ft not until Mach 1.5, which is why such aircraft
+         * are so much slower at sea level.
+         */
+        fun hotFactor(spec: AircraftSpec, mach: Double, atm: Atmosphere.State): Double {
+            if (spec.hotLoss <= 0.0) return 1.0
+            val theta = atm.temperature / Atmosphere.SEA_LEVEL_TEMPERATURE * (1 + 0.2 * mach * mach)
+            return (1 - spec.hotLoss * max(0.0, theta - THETA_BREAK) / theta).coerceIn(0.1, 1.0)
         }
 
         fun ramFactor(spec: AircraftSpec, mach: Double): Double {
@@ -183,11 +198,12 @@ class FlightSim(val spec: AircraftSpec) {
             val s = spec.swept(sweepSchedule(spec, mach, flaps > 0.0 || gear > 0.0))
             val q = 0.5 * atm.density * speedMs * speedMs
             val gamma = gammaDeg.rad()
-            val cl = massKg * G * kotlin.math.cos(gamma) / (q * s.wingAreaM2)
+            val g = Atmosphere.gravity(altM, speedMs * kotlin.math.cos(gamma))
+            val cl = massKg * g * kotlin.math.cos(gamma) / (q * s.wingAreaM2)
             val cd = s.cd0 + Aero.waveDrag(s, mach) + s.inducedK * (1 + 0.5 * max(0.0, mach - 0.9)) * cl * cl +
                 s.gearDragCd * gear + s.flapCd * flaps
-            val needed = cd * q * s.wingAreaM2 + massKg * G * kotlin.math.sin(gamma)
-            val f = Math.pow(atm.density / Atmosphere.SEA_LEVEL_DENSITY, 0.7) * ramFactor(s, mach)
+            val needed = cd * q * s.wingAreaM2 + massKg * g * kotlin.math.sin(gamma)
+            val f = Math.pow(atm.density / Atmosphere.SEA_LEVEL_DENSITY, 0.7) * ramFactor(s, mach) * hotFactor(s, mach, atm)
             val perUnit = needed / max(f, 1e-6)
             val dry = (perUnit - s.thrustIdleN) / (s.thrustDryN - s.thrustIdleN)
             if (dry <= 1.0 || !s.hasAfterburner) return (dry.coerceIn(0.0, 1.0)) * PilotInput.AFTERBURNER_START
@@ -357,7 +373,7 @@ class FlightSim(val spec: AircraftSpec) {
         val mach = c.speedMs / atm.speedOfSound
         val q = 0.5 * atm.density * c.speedMs * c.speedMs
         val s = spec.swept(sweepSchedule(spec, mach, flaps > 0.0 || c.gear))
-        val cl = massKg * G * kotlin.math.cos(gamma) / (q * s.wingAreaM2)
+        val cl = massKg * Atmosphere.gravity(c.altM, velocity.x) * kotlin.math.cos(gamma) / (q * s.wingAreaM2)
         val alpha = ((cl - s.cl0 - s.flapCl * flaps) / (s.clAlpha * Aero.liftSlopeFactor(s, mach))).coerceIn(-0.05, 15.0.rad())
         attitude = Quat.fromEuler(0.0, gamma + alpha, 0.0)
         gearDown = c.gear
@@ -485,7 +501,8 @@ class FlightSim(val spec: AircraftSpec) {
         lastSpecificForceBody = forceBody / m
 
         // Translation, in the world frame, with gravity.
-        val accel = attitude.rotate(forceBody) / m + Vec3(0.0, 0.0, G)
+        val gravity = Atmosphere.gravity(altitudeM, kotlin.math.hypot(velocity.x, velocity.y))
+        val accel = attitude.rotate(forceBody) / m + Vec3(0.0, 0.0, gravity)
         velocity += accel * dt
         position += velocity * dt
 
@@ -643,7 +660,7 @@ class FlightSim(val spec: AircraftSpec) {
             lastFlow = 0.0
             return 0.0
         }
-        val f = Math.pow(atm.density / Atmosphere.SEA_LEVEL_DENSITY, 0.7) * ramFactor(spec, mach)
+        val f = Math.pow(atm.density / Atmosphere.SEA_LEVEL_DENSITY, 0.7) * ramFactor(spec, mach) * hotFactor(spec, mach, atm)
         val dry = (spec.thrustIdleN + (spec.thrustDryN - spec.thrustIdleN) * engineDry) * f
         val wet = (spec.thrustWetN - spec.thrustDryN) * engineWet * f
         // The afterburner's own share of the fuel is what is left of the full figure for the

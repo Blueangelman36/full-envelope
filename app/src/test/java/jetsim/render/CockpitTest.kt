@@ -84,11 +84,16 @@ class CockpitTest {
             for ((i, a) in plan.gauges.withIndex()) {
                 val name = "${spec.name} ${a.dial} at ${a.u}, ${a.v}"
                 assertTrue("$name is off the side of the panel", abs(a.u - middle) + a.r <= plan.half)
-                assertTrue("$name is off the top or bottom", a.v - a.r > 0.0 && a.v + a.r < 0.40)
+                // A round dial's edge, or a square one's corner, may not cross the panel's own.
+                val top = (0..16).maxOf { k ->
+                    val x = a.r * (k / 8.0 - 1)
+                    Cockpits.topEdge(plan, a.u + x, -middle) - (if (a.dial.square) -a.h else -kotlin.math.sqrt(a.r * a.r - x * x))
+                }
+                assertTrue("$name is ${top - a.v} m over the top", a.v >= top)
+                assertTrue("$name is off the bottom", a.v + a.h < 0.40)
                 for (b in plan.gauges.drop(i + 1)) {
-                    val clear = a.r + b.r
-                    val apart = if (a.dial >= Dial.FLIGHT_SCREEN || b.dial >= Dial.FLIGHT_SCREEN || a.dial == Dial.GEAR || b.dial == Dial.GEAR) max(abs(a.u - b.u), abs(a.v - b.v)) else kotlin.math.hypot(a.u - b.u, a.v - b.v)
-                    assertTrue("$name touches ${b.dial} at ${b.u}, ${b.v}", apart >= clear)
+                    val apart = if (a.dial.square || b.dial.square) max(abs(a.u - b.u) - a.r - b.r, abs(a.v - b.v) - a.h - b.h) else kotlin.math.hypot(a.u - b.u, a.v - b.v) - a.r - b.r
+                    assertTrue("$name touches ${b.dial} at ${b.u}, ${b.v}: ${"%.4f".format(apart)}", apart >= 0.0)
                 }
             }
         }

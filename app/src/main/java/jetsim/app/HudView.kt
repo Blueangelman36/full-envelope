@@ -538,15 +538,15 @@ class HudView(
         if (settings.touchStick && stickPointer >= 0) drawStick(canvas)
         if (now < hintUntil) drawCameraHint(canvas)
         if (challenge != null && challenge.message.isNotEmpty()) {
-            label(canvas, challenge.message, width / 2f, height - margin - unit * 1.6f, color = if (challenge.good) ringColor else warnColor,
-                size = baseText * (if (challenge.message.length > 40) 0.8f else 1.15f))
+            notice(canvas, challenge.message, if (challenge.good) ringColor else warnColor,
+                baseText * (if (challenge.message.length > 40) 0.8f else 1.15f))
         } else if (now < updateBannerUntil && update is UpdateStatus.Available) {
-            label(canvas, "${update.release.name} is out · MENU to download it", width / 2f, height - margin - unit * 1.6f, color = amberColor, size = baseText * 0.8f)
+            notice(canvas, "${update.release.name} is out · MENU to download it", amberColor, baseText * 0.8f)
         }
         if (t.canDrop && now >= updateBannerUntil) {
             val s = if (FlightSession.sim.spec.engineKind == EngineKind.ROCKET) "On the bomber's wing · DROP to let go, then open the throttle"
             else "Rocket plane on the right wing · DROP takes you into its cockpit"
-            label(canvas, s, width / 2f, height - margin - unit * 1.6f, color = amberColor, size = baseText * 0.8f)
+            notice(canvas, s, amberColor, baseText * 0.8f)
         }
         if (settings.showFrameRate) {
             label(canvas, "%.0f fps".format(FlightSession.frameRate), margin + insetLeft, margin + unit * 0.8f, align = Paint.Align.LEFT, size = baseText * 0.75f)
@@ -1026,6 +1026,16 @@ class HudView(
             }
             x += widths[i] + gap
         }
+    }
+
+    /** One line along the bottom, on a dark plate: some cockpit panels are nearly white. */
+    private fun notice(canvas: Canvas, s: String, color: Int, size: Float) {
+        text.textSize = size
+        val half = text.measureText(s) / 2 + unit * 0.4f
+        val y = height - margin - unit * 1.6f
+        fill.color = Color.argb(150, 0, 0, 0)
+        canvas.drawRoundRect(width / 2f - half, y - unit * 0.85f, width / 2f + half, y + unit * 0.35f, unit * 0.25f, unit * 0.25f, fill)
+        label(canvas, s, width / 2f, y, color = color, size = size)
     }
 
     private fun drawThrottle(canvas: Canvas, t: Telemetry) {

@@ -247,13 +247,27 @@ internal object ModelHighSpeed {
             parts += Part(PartKind.STAB, mesh { panelOf(st, 0.0, 1.0, 0.0, 1.0, wingPaint, nu = 4, nv = 6) }, Vec3(-5.9, side * 0.95, 0.10), Vec3.Y, side)
 
             // Speed brakes: the back of the upper fin's foot, opening outwards.
-            parts += Part(PartKind.SPEED_BRAKE, mesh { box(Vec3(-6.45, side * 0.185, -0.86), Vec3(0.55, 0.018, 0.19), moving) }, Vec3(-5.90, side * 0.185, -0.86), Vec3(0.0, 0.0, side), side)
+            // They lie along the wedge, not along the fuselage, or their front edges stand off it.
+            parts += Part(PartKind.SPEED_BRAKE, mesh {
+                fun half(x: Double) = 0.16 * (-4.20 - x) / 2.85
+                val flank = listOf(-5.90 to -1.05, -7.00 to -1.05, -7.00 to -0.67, -5.90 to -0.67)
+                val outer = flank.map { (x, z) -> Vec3(x, side * (half(x) + 0.022), z) }
+                plate(outer, moving, Vec3(0.0, side, 0.0))
+                plate(flank.map { (x, z) -> Vec3(x, side * (half(x) - 0.010), z) }, moving, Vec3(0.0, -side, 0.0))
+                val inner = flank.map { (x, z) -> Vec3(x, side * (half(x) - 0.010), z) }
+                for ((i, out) in listOf(Vec3(0.0, 0.0, -1.0), ModelKit.BACK, Vec3(0.0, 0.0, 1.0), ModelKit.BACK * -1.0).withIndex()) {
+                    val j = (i + 1) % 4
+                    plate(listOf(outer[i], outer[j], inner[j], inner[i]), moving, out)
+                }
+            }, Vec3(-5.90, side * 0.10, -0.86), Vec3(0.0, 0.0, side), side)
         }
 
         // Fins are plain wedges, thick and square at the back; the upper one's outer part turns.
-        body.wedge(-0.55, -1.10, -4.02, -4.34, -7.05, 0.16, wingPaint)
+        // The two halves meet with nothing between them (until 2026-12-23 sky showed through a 2 cm
+        // slit), and both roots start inside the fuselage, which tapers away at the back.
+        body.wedge(-0.48, -1.119, -3.98, -4.35, -7.05, 0.16, wingPaint)
         parts += Part(PartKind.RUDDER, mesh { wedge(-1.12, -1.92, -4.35, -4.82, -7.05, 0.16, wingPaint) }, Vec3(-6.0, 0.0, -1.12), UP)
-        body.wedge(0.60, 1.12, -4.05, -4.36, -7.03, 0.16, wingPaint)
+        body.wedge(0.50, 1.12, -3.99, -4.36, -7.03, 0.16, wingPaint)
         body.jetPipe(spec.nozzles[0], 0.37, 0.55, glow, base = 0.47)
         parts += Part(PartKind.BODY, body.build())
         parts += Part(PartKind.NOZZLE_GLOW, glow.build())

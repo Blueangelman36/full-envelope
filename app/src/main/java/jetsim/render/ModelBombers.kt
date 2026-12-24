@@ -307,6 +307,9 @@ internal object ModelBombers {
 
     // ---- Heavy bomber ------------------------------------------------------------------
 
+    /** Half the width of the slot for the rocket plane's fin, whose own half is 0.16 m, metres. */
+    private const val NOTCH_HALF = 0.32
+
     fun heavy(spec: AircraftSpec): List<Part> {
         val skin = ModelKit.skin(0.39f, 0.41f, 0.425f)
         val wingPaint = skin.onWing()
@@ -363,7 +366,14 @@ internal object ModelBombers {
             var from = 0.0
             for ((a, b) in listOf(2.2 to 9.3, 11.0 to 17.2)) {
                 body.panelOf(w, from, u(a), 0.76, 1.0, wingPaint, nu = 2, nv = 2)
-                parts += surface(PartKind.FLAP, w, u(a), u(b), 0.76, 1.0, moving, side)
+                val notch = AirLaunch.ON_BOMBER_DRAWING.y - NOTCH_HALF to AirLaunch.ON_BOMBER_DRAWING.y + NOTCH_HALF
+                if (side > 0 && notch.first > a && notch.second < b) {
+                    // A slot right through the inner right flap for the rocket plane's upper fin, as
+                    // cut in the real carrier, with a plug for every other flight. All turn on one hinge.
+                    val (pivot, axis) = w.hinge(u(a), u(b), 0.76)
+                    for ((kind, ends) in listOf(PartKind.FLAP to (a to notch.first), PartKind.FLAP_PLUG to notch, PartKind.FLAP to (notch.second to b)))
+                        parts += Part(kind, surface(kind, w, u(ends.first), u(ends.second), 0.76, 1.0, moving, side).mesh, pivot, axis, side)
+                } else parts += surface(PartKind.FLAP, w, u(a), u(b), 0.76, 1.0, moving, side)
                 from = u(b)
             }
             body.panelOf(w, from, 1.0, 0.76, 1.0, wingPaint, nu = 5, nv = 2)
@@ -441,14 +451,9 @@ internal object ModelBombers {
             parts += ModelKit.door(if (pair == 0) PartKind.NOSE_DOOR else PartKind.MAIN_DOOR, fus.under(x + 1.2, s * 58.0), fus.under(x - 1.2, s * 58.0), fus.under(x, s * 24.0) - fus.under(x, s * 58.0), s, skin, 75.0)
         }
         for (i in 4..5) parts += ModelKit.gearLeg(spec, i, -0.85, 0.40, listOf(0.0 to 0.0), PartKind.MAIN_GEAR, Vec3.X, sign(spec.gear[i].position.y) * Math.toRadians(-90.0), 0.09)
-        // The rocket plane's pylon, and the slot its upper fin sits in (see AirLaunch).
+        // The rocket plane's pylon (see AirLaunch).
         val hang = AirLaunch.ON_BOMBER_DRAWING
-        val right = Planform(listOf(
-            station(1.0, 1.20, 13.4, 3.7, -1.52, 0.58, 0.52), station(1.0, 6.00, 9.8, 1.1, -1.42, 0.44, 0.40),
-        ), UP)
         parts += Part(PartKind.PYLON, mesh {
-            val u = right.uAt(hang.y)
-            for (upper in listOf(true, false)) line(right, u, 0.76, u, 0.995, 0.62, ModelKit.intakeDark, upper)
             panelOf(Planform(listOf(
                 Planform.Station(Vec3(9.9, hang.y, -1.40), Vec3(3.9, hang.y, -1.40), 0.24, 0.24),
                 Planform.Station(Vec3(11.2, hang.y, -0.72), Vec3(4.6, hang.y, -0.72), 0.26, 0.26),

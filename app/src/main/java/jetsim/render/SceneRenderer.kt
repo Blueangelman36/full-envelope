@@ -612,7 +612,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
             GLES30.glUniform1f(loc(shadowProgram, "uPlaneY"), (t.groundHeightM - altitude).toFloat())
             GLES30.glUniform1f(loc(shadowProgram, "uAlpha"), (0.5 * (1 - agl / 300) * (sunOnJet * 1.25 - 0.25).coerceIn(0.0, 1.0)).toFloat())
             // Once dropped, the bomber is miles up while the rocket plane lands: no shadow of it.
-            if (agl < 300 && !t.crashed) for (c in listOfNotNull(own, mate?.takeIf { companion?.attached == true })) drawParts(shadowProgram, c) { it != PartKind.STROBES && it != PartKind.NOZZLE_GLOW && it != PartKind.COCKPIT && (it != PartKind.PYLON || airLaunch) }
+            if (agl < 300 && !t.crashed) for (c in listOfNotNull(own, mate?.takeIf { companion?.attached == true })) drawParts(shadowProgram, c) { it != PartKind.STROBES && it != PartKind.NOZZLE_GLOW && it != PartKind.COCKPIT && (it != PartKind.PYLON || airLaunch) && (it != PartKind.FLAP_PLUG || !airLaunch) }
             GLES30.glDisable(GLES30.GL_STENCIL_TEST)
             GLES30.glDisable(GLES30.GL_BLEND)
         }
@@ -679,6 +679,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
                     PartKind.COCKPIT -> inside
                     PartKind.STROBES -> strobeOn
                     PartKind.PYLON -> airLaunch
+                    PartKind.FLAP_PLUG -> !airLaunch
                     else -> true
                 }
             }
@@ -824,6 +825,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
                 PartKind.PILOT, PartKind.NOSE -> !(inCockpit && c === own)
                 PartKind.COCKPIT -> inCockpit && c === own
                 PartKind.PYLON -> joined != null
+                PartKind.FLAP_PLUG -> joined == null
                 else -> true
             }
         }
@@ -933,7 +935,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
             PartKind.FLAPERON -> Math.toRadians(30.0) * t.flapPosition - side * 0.6 * t.aileronRad
             PartKind.AILERON -> -side * t.aileronRad
             PartKind.LEADING_EDGE_FLAP -> -Math.toRadians((t.alphaDeg - 3.0).coerceIn(0.0, 20.0) + 12.0 * t.flapPosition)
-            PartKind.FLAP -> Math.toRadians(30.0) * t.flapPosition
+            PartKind.FLAP, PartKind.FLAP_PLUG -> Math.toRadians(30.0) * t.flapPosition
             PartKind.ELEVON -> t.elevatorRad - side * t.aileronRad
             PartKind.ELEVATOR -> t.elevatorRad
             PartKind.WINGTIP -> side * craft.sweepRad

@@ -47,7 +47,7 @@ class ModelPreviewTest {
             PartKind.FLAPERON -> Math.toRadians(30.0) * pose.flaps - side * 0.6 * pose.aileron
             PartKind.AILERON -> -side * pose.aileron
             PartKind.LEADING_EDGE_FLAP -> -Math.toRadians(12.0 * pose.flaps)
-            PartKind.FLAP -> Math.toRadians(30.0) * pose.flaps
+            PartKind.FLAP, PartKind.FLAP_PLUG -> Math.toRadians(30.0) * pose.flaps
             PartKind.ELEVON -> pose.elevator - side * pose.aileron
             PartKind.ELEVATOR -> pose.elevator
             PartKind.SPOILER -> -Math.toRadians(45.0 * rollShare + 40.0 * pose.brake).coerceAtMost(Math.toRadians(60.0))

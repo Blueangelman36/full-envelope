@@ -6,6 +6,15 @@ import org.junit.Test
 import kotlin.math.abs
 
 class AtmosphereAndMathTest {
+    @Test
+    fun gravityEasesWithHeightAndSpeed() {
+        assertEquals(Atmosphere.G0, Atmosphere.gravity(0.0, 0.0), 1e-9)
+        assertEquals("a satellite falls round the Earth", 0.0, Atmosphere.gravity(0.0, 7905.0), 0.03)
+        println("gravity: %.2f at Mach 3 and 75,000 ft, %.2f at Mach 6 and 100,000 ft, %.2f at 100 km".format(
+            Atmosphere.gravity(22860.0, 890.0), Atmosphere.gravity(30480.0, 1810.0), Atmosphere.gravity(100000.0, 0.0)))
+        assertTrue(Atmosphere.gravity(30480.0, 1810.0) in 9.1..9.3)
+    }
+
     private fun close(expected: Double, actual: Double, fraction: Double, what: String) {
         assertTrue("$what: expected $expected, got $actual", abs(actual - expected) <= abs(expected) * fraction)
     }

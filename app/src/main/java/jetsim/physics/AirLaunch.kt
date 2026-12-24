@@ -16,7 +16,7 @@ data class LaunchMate(val spec: AircraftSpec, val position: Vec3, val attitude: 
 /**
  * The rocket plane under the heavy bomber's right wing, between the fuselage and the inner
  * engines, as the real research aircraft was carried: its cockpit ahead of the wing, its
- * upper fin in a slot cut in the wing's back edge.
+ * upper fin in a slot cut in the wing's flap.
  */
 object AirLaunch {
     val bomber get() = Aircraft.heavyBomber

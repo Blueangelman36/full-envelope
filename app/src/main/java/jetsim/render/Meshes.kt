@@ -145,6 +145,8 @@ enum class PartKind {
     STROBES, NOZZLE_GLOW,
     /** What a bomber carries the rocket plane on: only there on a wing drop. */
     PYLON,
+    /** The piece of the heavy bomber's flap that is cut away for the rocket plane's fin: only there when it carries nothing. */
+    FLAP_PLUG,
 }
 
 /**
@@ -310,7 +312,7 @@ object Meshes {
     }
 
     /**
-     * The airfield's lights and trees, and towns out to 18 km, in the world frame
+     * The airfield's lights and trees, and the villages near it, in the world frame
      * (x north, y east, z down), standing on the terrain. The runway runs north from
      * x = 0 to x = 3000. Fixed seed: the same country every flight.
      */
@@ -359,38 +361,7 @@ object Meshes {
             }
         }
 
-        // Towns and farms out to 18 km, so speed and height read at low level.
-        val colors = listOf(rgb(0.72f, 0.68f, 0.62f), rgb(0.62f, 0.36f, 0.30f), rgb(0.78f, 0.78f, 0.74f), rgb(0.48f, 0.44f, 0.41f), rgb(0.66f, 0.60f, 0.50f))
-        val roofs = listOf(rgb(0.48f, 0.22f, 0.18f, 0.15f), rgb(0.30f, 0.30f, 0.32f, 0.2f), rgb(0.42f, 0.30f, 0.24f, 0.1f))
-        repeat(18) {
-            val cx = rnd.nextDouble(-18000.0, 20000.0)
-            val cy = rnd.nextDouble(-18000.0, 18000.0)
-            if (cy in -700.0..700.0 && cx in -2000.0..5000.0) return@repeat
-            if (Terrain.lakeMask(cy, cx) > 0.3 && Terrain.distanceToRunway(cy, cx) > 4000) return@repeat
-            repeat(45) {
-                val bx = cx + rnd.nextDouble(-700.0, 700.0)
-                val by = cy + rnd.nextDouble(-700.0, 700.0)
-                val tall = rnd.nextDouble() < 0.08
-                val h = rnd.nextDouble(4.0, if (tall) 40.0 else 10.0)
-                val w = rnd.nextDouble(6.0, 16.0)
-                val d = w * rnd.nextDouble(0.6, 1.4)
-                val base = groundZ(bx, by) + 1.0
-                val c = colors[rnd.nextInt(colors.size)]
-                m.box(Vec3(bx, by, base - (h + 1.0) / 2), Vec3(w, d, (h + 1.0) / 2), c)
-                if (tall) {
-                    m.box(Vec3(bx, by, base - h - 1.4), Vec3(w * 1.03, d * 1.03, 0.4), c.shade(0.75f))
-                } else {
-                    // A pitched roof.
-                    val r = roofs[rnd.nextInt(roofs.size)]
-                    val top = base - h - 1.0
-                    val ridge = top - w * 0.45
-                    m.quad(Vec3(bx - w, by - d, top), Vec3(bx + w, by - d, top), Vec3(bx + w, by, ridge), Vec3(bx - w, by, ridge), r)
-                    m.quad(Vec3(bx - w, by + d, top), Vec3(bx - w, by, ridge), Vec3(bx + w, by, ridge), Vec3(bx + w, by + d, top), r)
-                    m.tri(Vec3(bx - w, by - d, top), Vec3(bx - w, by, ridge), Vec3(bx - w, by + d, top), c)
-                    m.tri(Vec3(bx + w, by - d, top), Vec3(bx + w, by + d, top), Vec3(bx + w, by, ridge), c)
-                }
-            }
-        }
+        Villages.build(m, ::groundZ)
         return m.build()
     }
 

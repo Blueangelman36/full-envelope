@@ -35,6 +35,9 @@ class AircraftTest(named: Named) {
             "m3b" to 2.85..3.3,
             "hb" to 0.80..0.96,
         )
+
+        /** The same at 1,500 ft: the fighter and the subsonic aircraft, whose real figures are known. */
+        val lowMach = mapOf("asf" to 1.12..1.30, "fwb" to 0.75..0.90, "hb" to 0.75..0.87)
     }
 
     /** Wraps a spec so the test names read "takesOff[Heavy bomber]". */
@@ -205,6 +208,20 @@ class AircraftTest(named: Named) {
         assertFalse(t.crashed)
         assertTrue("top speed at ${targetFt.toInt()} ft should be in Mach $range, got ${t.mach}", t.mach in range!!)
         assertTrue("should have held the height: ${t.altitudeFt} ft", abs(t.altitudeFt - targetFt) < 3000)
+    }
+
+    /** Near the ground the air is thick, and hot by the time it reaches the engine. */
+    @Test
+    fun topSpeedLowDown() {
+        val range = lowMach[spec.id]
+        assumeTrue(range != null)
+        val s = sim(StartPoint.AIR_LOW)
+        s.place(Vec3(-60000.0, 0.0, -457.0), Vec3(240.0, 0.0, 0.0), Quat.fromEuler(0.0, 0.03, 0.0), 1.0)
+        s.fly(120.0) { t -> PilotInput(throttle = 1.0, pitch = altitudeHold(t, 1500.0), roll = holdWings(t)) }
+        val t = s.telemetry()
+        log("top speed at 1,500 ft", t, "expected Mach $range;")
+        assertFalse(t.crashReason, t.crashed)
+        assertTrue("Mach ${t.mach}", t.mach in range!!)
     }
 
     @Test

@@ -316,6 +316,10 @@ vec3 fieldColour(float k) {
     if (k < 0.96) return vec3(0.43, 0.44, 0.29);
     return vec3(0.57, 0.54, 0.29);
 }
+// Noise laid on a steep slope: along it one way and up it the other. across is 1 where the slope faces east or west.
+vec4 onFace(vec2 h, float up, float across, vec2 size) {
+    return mix(tnoise(vec2(h.x, up) / size), tnoise(vec2(h.y, up) / size), across);
+}
 void main() {
     vec2 p = vWrap;
     float px = max(length(dFdx(p)), length(dFdy(p)));
@@ -416,6 +420,47 @@ void main() {
         road *= (1.0 - mreg) * (1.0 - smoothstep(0.3, 0.5, lake));
         col = mix(col, vec3(0.40, 0.39, 0.36), road);
         treeK *= 1.0 - road;
+
+        // Villages round four in ten of the places where two roads cross. Villages.kt stands
+        // houses on the ones near the airfield: change both together.
+        vec2 w = p + vBend;
+        vec2 cross2 = floor(w / 2400.0 + 0.5);
+        vec2 out2 = w - cross2 * 2400.0;
+        float pick = fhash(mod(cross2, 20.0) + 61.0);
+        if (pick < 0.4 && mreg < 0.15 && lake < 0.1 && dRun > 1500.0 && px < 160.0 && dot(out2, out2) < 193600.0) {
+            float size = 150.0 + 170.0 * fract(pick * 25.0);
+            float town = 1.0 - smoothstep(size - 6.0 - px, size + px, length(out2) + 200.0 * (tnoise(land / 150.0).x - 0.5));
+            // A plot every 32 m, with a house on most and trees on the rest, and a lane every third.
+            vec2 plot = fract(w / 32.0) * 32.0 - 16.0;
+            vec2 id = mod(floor(w / 32.0), 1500.0);
+            float h1 = fhash(id + 5.0);
+            float h2 = fhash(id + 91.0);
+            vec2 lane = abs(fract(w / 96.0 + 0.5) - 0.5) * 96.0;
+            vec3 ground = mix(vec3(0.33, 0.38, 0.23), vec3(0.40, 0.40, 0.30), tnoise(p / 12.5).y);
+            ground = mix(ground, vec3(0.41, 0.40, 0.375), 1.0 - smoothstep(2.2, 2.2 + max(px, 0.4), min(lane.x, lane.y)));
+            bool wide = h2 < 0.5;
+            vec2 halfSize = (wide ? vec2(7.0, 4.4) : vec2(4.4, 7.0)) * (0.8 + 0.45 * fract(h1 * 7.0));
+            vec2 at = plot - (vec2(fract(h1 * 13.0), fract(h2 * 13.0)) - 0.5) * 9.0;
+            float house = step(h1, 0.74);
+            // Its shadow, from walls and roof 6 m high, then the two sides of its roof.
+            vec2 cast2 = uSunDir.xz * min(6.0 / max(uSunDir.y, 0.1), 16.0);
+            vec2 s2 = abs(at + cast2 * 0.5) - halfSize - abs(cast2) * 0.35;
+            float shade = house * (1.0 - smoothstep(-0.5 * px, 0.5 * px + 0.3, max(s2.x, s2.y)));
+            ground *= 1.0 - 0.45 * shade;
+            vec2 d2 = abs(at) - halfSize;
+            float roof = house * (1.0 - smoothstep(-0.5 * px, 0.5 * px + 0.1, max(d2.x, d2.y)));
+            float kind = fract(h2 * 31.0);
+            vec3 tiles = kind < 0.5 ? vec3(0.47, 0.30, 0.23) : kind < 0.8 ? vec3(0.34, 0.345, 0.36) : vec3(0.55, 0.52, 0.47);
+            ground = mix(ground, tiles, roof);
+            vec3 pitch = wide ? vec3(0.0, 1.0, 0.65 * sign(at.y)) : vec3(0.65 * sign(at.x), 1.0, 0.0);
+            // Past the size of a house only their average colour.
+            float seen = 1.0 - smoothstep(5.0, 14.0, px);
+            ground = mix(vec3(0.385, 0.365, 0.295), ground, seen);
+            col = mix(col, ground, town);
+            n = normalize(mix(n, normalize(pitch), roof * seen * town));
+            treeK = mix(treeK, (1.0 - house) * smoothstep(0.35, 0.55, trees.b) * seen, town);
+            col = mix(col, vec3(0.13, 0.20, 0.10) * mix(0.35, 1.65, trees.b), town * treeK);
+        }
     }
 
     // Mountain country: forest low down, alpine meadow higher, rock on steep slopes, snow
@@ -441,10 +486,25 @@ void main() {
         // Rock is patterned across the face of the slope (along it and by height, in bands),
         // not from above, which stretched it into streaks on steep ground.
         float r2 = tnoise(land / 200.0).x;
-        vec2 face = vec2(abs(n.x) > abs(n.z) ? land.y : land.x, vHeight * 2.2);
-        float strata = tnoise(face / vec2(160.0, 60.0)).y * 0.6 + tnoise(face / vec2(40.0, 24.0)).z * 0.4;
+        float across = smoothstep(0.40, 0.60, abs(vNormal.x) / max(abs(vNormal.x) + abs(vNormal.z), 0.001));
+        float strata = onFace(land, vHeight * 2.2, across, vec2(160.0, 60.0)).y * 0.6 + onFace(land, vHeight * 2.2, across, vec2(40.0, 24.0)).z * 0.4;
         vec3 rock = mix(vec3(0.50, 0.46, 0.40), vec3(0.42, 0.42, 0.43), smoothstep(0.35, 0.65, tnoise(land / 900.0).z));
         rock *= 0.74 + 0.42 * strata + 0.1 * r2;
+        // Up close, broken faces, finer ones as a pixel gets smaller. All average 1,
+        // so rock is as bright from afar.
+        if (px < 14.0) {
+            float k = 1.0 - smoothstep(5.0, 14.0, px);
+            float a = onFace(p, vHeight * 1.5, across, vec2(25.0, 15.0)).x - 0.5;
+            float b = onFace(p, vHeight * 1.5, across, vec2(12.5, 6.0)).y - 0.5;
+            rock *= 1.0 + k * (0.60 * a + 0.60 * b);
+            if (px < 5.0) {
+                float k2 = 1.0 - smoothstep(1.5, 5.0, px);
+                float c = onFace(p, vHeight * 1.5, across, vec2(5.0, 2.6)).z - 0.5;
+                float grit = tnoise(p / 2.5).y - 0.5;
+                rock *= 1.0 + k2 * (0.55 * c + 0.30 * grit);
+                n = normalize(n + vec3(c + grit, 0.0, b - c) * 0.5 * k2);
+            }
+        }
         float bare = smoothstep(0.27, 0.37, slope + 0.12 * (r2 - 0.5) + 0.16 * (strata - 0.5));
         col = mix(col, rock, bare);
         treeK *= 1.0 - bare;

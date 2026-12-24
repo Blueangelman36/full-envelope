@@ -55,12 +55,29 @@ class SceneryTest {
     /** Fine noise on the wrapped position must repeat a whole number of times in 48 km. */
     @Test
     fun groundPatternsRepeatWithTheWrap() {
-        val sizes = Regex("tnoise\\(p / ([0-9.]+)\\)").findAll(Shaders.TERRAIN_FS).map { it.groupValues[1].toDouble() }.toSet()
+        val sizes = Regex("(?:tnoise\\(p / |onFace\\(p, [^v]*vHeight \\* 1.5, across, vec2\\()([0-9.]+)").findAll(Shaders.TERRAIN_FS).map { it.groupValues[1].toDouble() }.toSet()
         println("fine noise sizes: $sizes")
         assertTrue(sizes.isNotEmpty())
         for (s in sizes) {
             val repeats = 48000.0 / (s * Meshes.NOISE_N)
             assertEquals("$s m does not repeat in 48 km", Math.rint(repeats), repeats, 1e-9)
+        }
+    }
+
+    /** The houses that stand up must be the ones painted on the ground, on dry land clear of the runway. */
+    @Test
+    fun villagesAreWhereTheyArePainted() {
+        val fs = Shaders.TERRAIN_FS
+        for (part in listOf("pick < ${Villages.SHARE}", "step(h1, ${Villages.HOUSES})", "fract(w / ${Villages.PLOT_M})", "floor(w / ${Villages.ROADS_M} + 0.5)", "mod(cross2, 20.0) + 61.0", "id + 5.0", "id + 91.0", "tnoise(land / 150.0)"))
+            assertTrue("the ground shader has no $part", fs.contains(part))
+        assertTrue(Shaders.TERRAIN_VS.contains("* ${Villages.BEND_M}"))
+        val villages = Villages.near()
+        val houses = villages.flatten()
+        println("${villages.size} villages, ${houses.size} houses; scenery ${Meshes.scenery().size / 30} triangles")
+        assertTrue(villages.size in 6..40)
+        for (h in houses) {
+            assertTrue("a house by the runway", jetsim.physics.Terrain.distanceToRunway(h.east, h.north) > 1500)
+            assertTrue("a house in a lake", jetsim.physics.Terrain.lakeMask(h.east, h.north) < 0.42 || jetsim.physics.Terrain.distanceToRunway(h.east, h.north) < 5400)
         }
     }
 

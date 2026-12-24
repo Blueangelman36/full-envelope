@@ -118,6 +118,8 @@ data class AircraftSpec(
     val ramB: Double = 0.0,
     /** Instead of ramA/ramB: the ram factor at Mach 0, 0.5, 1.0 ... (linear between, held past the end). */
     val ramCurve: DoubleArray? = null,
+    /** How fast thrust falls once the air reaching the compressor is too hot for full power ([FlightSim.hotFactor]); 0 leaves it out. */
+    val hotLoss: Double = 0.0,
     val spoolSeconds: Double,
     /** Fuel, kg per N of thrust per second, standing still at sea level. Wet: for the whole thrust with full afterburner. */
     val tsfcDry: Double,
@@ -235,7 +237,8 @@ object Aircraft {
     /**
      * A twin-engine stealth air-superiority fighter. Sized like the F-22 class (13.6 m span,
      * 78 m^2 wing, about 29 t at take-off, two 116 kN afterburning engines), so it can cruise
-     * supersonic without afterburner and reach about Mach 2 with it.
+     * supersonic without afterburner and reach about Mach 2 with it. Low down its engines run
+     * too hot for full power ([hotLoss]), so there it stops at about Mach 1.2.
      */
     val stealthFighter = AircraftSpec(
         id = "asf",
@@ -253,7 +256,7 @@ object Aircraft {
         elevatorMax = 25.0.rad(), aileronMax = 25.0.rad(), rudderMax = 30.0.rad(),
         engineCount = 2,
         thrustIdleN = 10000.0, thrustDryN = 205000.0, thrustWetN = 312000.0,
-        ramA = 0.45, ramB = -0.12, spoolSeconds = 1.5, tsfcDry = 1.75e-5, tsfcWet = 5.0e-5,
+        ramCurve = doubleArrayOf(1.0, 1.21, 1.33, 1.45, 2.13, 3.3), hotLoss = 1.6, spoolSeconds = 1.5, tsfcDry = 1.75e-5, tsfcWet = 5.0e-5,
         maxPitchRate = 0.6, maxRollRate = 3.5, maxLoadFactor = 9.0, maxMach = 2.25, maxEquivalentKt = 800.0,
         gear = listOf(
             GearLeg(Vec3(4.1, 0.0, 2.06), 1.9e5, 2.5e4, 0.4, steerable = true),
@@ -390,7 +393,7 @@ object Aircraft {
         id = "m3r",
         name = "Mach 3 reconnaissance jet",
         description = "Twin-engine reconnaissance jet. Cruises at Mach 3.2 above 75,000 ft; engines work best flat out.",
-        wingAreaM2 = 170.0, spanM = 16.9, chordM = 12.0,
+        wingAreaM2 = 166.8, spanM = 16.9, chordM = 12.0,
         emptyMassKg = 30600.0, fuelCapacityKg = 36000.0,
         ixx = 1.0e6, iyy = 3.5e6, izz = 4.4e6,
         cl0 = 0.0, clAlpha = 2.9, alphaStallRad = 22.0.rad(), flatPlateCl = 1.0,
@@ -437,14 +440,15 @@ object Aircraft {
      * under the wing. The wingtips fold down as it goes supersonic, 25 degrees and then 65,
      * which steadies it and traps its own shock wave's pressure under the wing. It takes off
      * and lands fast, like the real one, which used a longer runway than this airfield's:
-     * here it carries 100 of its 136 tonnes of fuel.
+     * here it carries 127 of its 136 tonnes of fuel, for the 242 tonnes (534,000 lb) it is
+     * usually quoted at. A flight report has it rotating at 195 knots and leaving at 215.
      */
     val mach3Bomber = AircraftSpec(
         id = "m3b",
         name = "Mach 3 bomber",
         description = "Six-engine delta with folding wingtips. Mach 3 at 73,000 ft; big, fast and heavy to land.",
         wingAreaM2 = 585.0, spanM = 32.0, chordM = 23.9,
-        emptyMassKg = 115000.0, fuelCapacityKg = 100000.0,
+        emptyMassKg = 115000.0, fuelCapacityKg = 127000.0,
         ixx = 2.4e6, iyy = 2.7e7, izz = 3.0e7,
         cl0 = 0.02, clAlpha = 2.5, alphaStallRad = 24.0.rad(), flatPlateCl = 1.0,
         cd0 = 0.0085, inducedK = 0.24, machCritical = 0.90, waveDragPeak = 0.0075,
@@ -489,7 +493,7 @@ object Aircraft {
         ),
         wingtip = Vec3(-28.0, 16.0, 0.2),
         starts = JET_STARTS, cruiseAltM = 22250.0, cruiseMach = 3.0,
-        rotateSpeedMs = 95.0, climbPitchDeg = 9.0, approachSpeedMs = 95.0,
+        rotateSpeedMs = 100.0, climbPitchDeg = 9.0, approachSpeedMs = 95.0, approachFuelFraction = 0.24,
         lengthM = 57.6,
     ).balancedAt(Vec3(-10.3, 0.0, 0.0))
 
@@ -503,11 +507,11 @@ object Aircraft {
         id = "hb",
         name = "Heavy bomber",
         description = "Eight-engine subsonic bomber. Lifts off level on tandem wheels; slow to roll, steady as a rock.",
-        wingAreaM2 = 370.0, spanM = 56.4, chordM = 7.3,
+        wingAreaM2 = 371.6, spanM = 56.4, chordM = 7.3,
         emptyMassKg = 83000.0, fuelCapacityKg = 80000.0,
         ixx = 1.4e7, iyy = 1.9e7, izz = 3.2e7,
         cl0 = 0.45, clAlpha = 5.0, alphaStallRad = 14.0.rad(), flatPlateCl = 1.0,
-        cd0 = 0.0135, inducedK = 0.042, machCritical = 0.74, waveDragPeak = 0.10,
+        cd0 = 0.0135, inducedK = 0.042, machCritical = 0.74, waveDragPeak = 0.20,
         gearDragCd = 0.025, brakeDragCd = 0.04,
         flapCl = 0.8, flapCd = 0.08, flapCm = -0.03,
         cyBeta = -0.8, clBeta = -0.08, clP = -0.45, clR = 0.08, clDa = 0.05, clDr = 0.005,
@@ -553,7 +557,7 @@ object Aircraft {
 
     /**
      * A rocket-powered research plane in the X-15 class, dropped from under a carrier's wing
-     * at 45,000 ft: 15.5 m long, 6.8 m span, one rocket of 254 kN at sea level and 311 kN in
+     * at 45,000 ft: 15.5 m long, 6.8 m span, one rocket of 227 kN at sea level and 262 kN in
      * a vacuum, about 80 seconds of propellant. Mach 6, or the edge of space. Above the air,
      * small hydrogen-peroxide thrusters turn it. It lands gliding, on skids and a nose wheel.
      */

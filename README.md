@@ -90,7 +90,9 @@ can watch this repository's Releases page and install new versions for you.
   horizon, and a small circle with wings that shows where you are actually going. Put that circle
   on the near end of the runway to land there. Look away from the glass and the strip comes back.
   **Settings → Flight symbols outside** shows the same lines over the outside views.
-- **The cockpits**: every needle, screen, lever and gear light works. Drag to look round, pinch to
+- **The cockpits**: each is laid out after photos of the real one. Every needle, screen, tape, throttle
+  and gear light works, and so do the first twelve warning lights (stall, over g, speed, fuel and so on); the
+  switches and keys are for show. Drag to look round, pinch to
   read a gauge. Your head sinks in a hard pull and shakes near the stall.
 - **Move the camera**: drag anywhere that isn't a control to swing the camera round the jet
   (in the cockpit: to look round); pinch to zoom; double-tap to put it back. It stays where
@@ -108,13 +110,13 @@ aircraft. The app remembers the one you flew last. **MENU** lists each one's sta
 
 | Aircraft | What it is | How it flies |
 |---|---|---|
-| Stealth fighter | Twin-engine air-superiority fighter | Mach 2 with afterburner, supercruises at about Mach 1.6 without; 9 g. The afterburner burns four times the fuel: 8 t lasts 5 to 7 minutes low down. |
+| Stealth fighter | Twin-engine air-superiority fighter | Mach 2 with afterburner, supercruises at about Mach 1.7 without at 45,000 ft; about Mach 1.2 low down, where the engines run too hot for full power; 9 g. The afterburner burns four times the fuel: 8 t lasts 5 to 7 minutes low down. |
 | Swing-wing bomber | Four-engine supersonic bomber whose wings swing from 15° to 67.5° | The wings move by themselves: forward with flaps or gear down, back between about Mach 0.55 and 0.9 (**WING** at the top left). Mach 1.2 at 30,000 ft. Long take-off run. |
 | Flying-wing bomber | Tailless stealth bomber, four buried engines, no afterburner | No flaps. It yaws with split surfaces at the wingtips, which open together as its speed brake. Mach 0.9 at 40,000 ft. Slow to pitch. |
 | Mach 3 reconnaissance jet | Twin-engine jet whose engines become ramjets at speed | Its engines give more and more thrust as it goes faster, up to Mach 3.2: keep the afterburner on and climb to 75,000 ft. No flaps, no speed brake; it lands fast (about 170 knots). Try **High and fast**. |
-| Mach 3 bomber | Six-engine delta, 57.6 m long, with a small wing by the cockpit and wingtips that fold | The wingtips fold down by themselves, 25° near Mach 1 and 65° past Mach 1.5 (**WING** at the top left shows it), and come up for landing. Mach 3.1 at 73,000 ft with full afterburner. It weighs 215 t: lift off at about 195 knots, land at about 185, and start slowing early. No speed brake. |
-| Heavy bomber | Eight-engine long-range subsonic bomber | Bicycle main gear and outrigger wheels under the wings: it takes off and lands nearly level (lift off by about 5°). Mach 0.88. Rolls slowly. It can also start at 45,000 ft with the rocket plane on its wing. |
-| Rocket plane | Rocket research plane dropped from a bomber at 45,000 ft | About 85 seconds of rocket: the throttle's bottom 5% is off, above that it burns (**BURN** shows the seconds left). Climb at 10° for Mach 6, or pull up steeply for 325,000 ft. Above the air, small thrusters steer it (**RCS** shows). Then it glides back steeply and fast, and lands on skids. |
+| Mach 3 bomber | Six-engine delta, 57.6 m long, with a small wing by the cockpit and wingtips that fold | The wingtips fold down by themselves, 25° near Mach 1 and 65° past Mach 1.5 (**WING** at the top left shows it), and come up for landing. Mach 3.1 at 73,000 ft with full afterburner. It weighs 242 t: raise the nose at about 195 knots, lift off at about 205, land at about 185, and start slowing early. No speed brake. |
+| Heavy bomber | Eight-engine long-range subsonic bomber | Bicycle main gear and outrigger wheels under the wings: it takes off and lands nearly level (lift off by about 5°). Mach 0.85. Rolls slowly. It can also start at 45,000 ft with the rocket plane on its wing. |
+| Rocket plane | Rocket research plane dropped from a bomber at 45,000 ft | About 85 seconds of rocket: the throttle's bottom 5% is off, above that it burns (**BURN** shows the seconds left). Climb at 10° for Mach 6, or pull up steeply for 340,000 ft. Above the air, small thrusters steer it (**RCS** shows). Then it glides back steeply and fast, and lands on skids. |
 
 **The wing drop.** Two start points put the rocket plane under the heavy bomber's right wing at
 45,000 ft and Mach 0.8, heading for the airport 17 miles away:
@@ -188,10 +190,13 @@ Tap a setting to change it; each is kept between launches.
     slowly), with stall and post-stall. Close to the ground induced drag drops, so aircraft
     float in the flare.
   - Engines: thrust falls with air density, rises then falls with intake ram effect,
-    afterburner, spool-up time. Fuel per newton rises with speed and falls in cold air.
+    afterburner, spool-up time. The fighter's engines lose thrust once the air reaching them is
+    too hot, which is what holds it to about Mach 1.2 near the ground. Fuel per newton rises with speed and falls in cold air.
   - Landing gear: sprung, damped struts where the real aircraft has them, with tyre
     friction, nose-wheel steering, and brakes on the main wheels. The aircraft balances on
     its centre of gravity, so a jet carries about a tenth of its weight on the nose wheel. Fuselage, tail and wingtips can scrape or crash.
+  - Gravity weakens with height and with speed round the Earth: 2% less at Mach 3 and
+    75,000 ft, 6% less at Mach 6.
   - Fly-by-wire: the stick commands pitch and roll rates, limited to 9 g.
 - **World** (`physics/Terrain.kt`): one height function for the whole world: flat around
   the airfield, rolling hills, lakes, and mountains up to about 3,300 m from 30 km out
@@ -205,7 +210,8 @@ Tap a setting to change it; each is kept between launches.
   - Terrain: 12 nested grids around the camera, each twice as coarse as the last, out to
     500 km, with the Earth's curvature. Uneven fields, crop rows, hedges with trees, woods
     whose treetops catch the sun, roads, lakes with sandy shores that reflect the sky and are
-    ruffled by the wind, gullies and rock on steep slopes, ragged snow on the peaks, the
+    ruffled by the wind, villages where roads cross (`Villages.kt`; those within 7 km of the runway have
+    houses that stand up, the rest are painted), gullies and broken rock on steep slopes, ragged snow on the peaks, the
     shadows of the clouds, and grass mown in strips round the runway.
   - The airfield: a numbered runway (36 from the south, 18 from the north), arched hangars, a
     tower, a terminal, trucks, a windsock, and three fighters and a Mach 3 jet parked on the
@@ -218,7 +224,9 @@ Tap a setting to change it; each is kept between launches.
     blue before it turns them pale, and a last step gives every colour the range a camera has:
     less colour, a little more contrast, no hard edge at white.
   - Cockpits (`Cockpit.kt`): three kinds (one big canopy, a framed canopy, a two-seat flight
-    deck) with a layout for each aircraft: dials on the older ones, screens on the newer. The instruments
+    deck) with a layout and colours for each aircraft, after photos of the real panels: the rocket plane's white arch of
+    dials, the heavy bomber's green screens and 32 engine dials, the Mach 3 bomber's tapes, the
+    fighter's and flying wing's square screens. The instruments
     are drawn as shapes, 30 times a second.
   - The aircraft: each shaped after photos and three-view drawings of the real one, 6,800
     to 19,500 triangles; intakes with depth, framed windows, uneven panel lines, streaks and
@@ -270,7 +278,8 @@ limit; reaching at least Mach 1.7 (but less than 2.6) at 45,000 ft with afterbur
 supercruise above Mach 1.3 without it; crashing when flown into the ground; a tail slide
 staying numerically sound; landing from the approach with flaps; the gear taking seconds
 to travel; flaps blowing back at speed; flying into a hill crashing on the hill, not at
-sea level; and the terrain itself: flat at the airfield, nothing high within 25 km,
+sea level; top speed at 1,500 ft for the fighter and the two subsonic bombers; gravity easing with
+height and speed; and the terrain itself: flat at the airfield, nothing high within 25 km,
 mountains to the north-east, no cliffs, and the coarse version used for distant ground
 keeping the same shape. The update check is tested against GitHub's real answer format:
 it offers the highest build number (compared as a number, so 10 beats 9), skips releases
@@ -285,10 +294,11 @@ speed at its own cruise height (fighter Mach 1.7–2.6; swing-wing 1.05–1.6; f
 approach and stopping on the runway. Then one each: the swing wings sweep back past
 Mach 0.9 and come forward for landing; the folding wingtips stand at 25° near Mach 1.1, 65° at
 Mach 3 and flat on the runway; the rocket plane burns for 60–100 s, passes Mach 4.5
-(reaches about 5.8), climbs above 250,000 ft (about 328,000), turns in space on its
+(reaches about 5.8), climbs above 250,000 ft (about 342,000), turns in space on its
 thrusters, and survives re-entry. Last CI run: all pass. `AirLaunchTest` covers the wing drop:
 the rocket plane stays on the pylon whatever the pilot does, fits between the bomber's body and
-its engines (0.17 m to spare each side), falls at least 8 m clear in two seconds with the stick
+its engines (0.17 m to spare each side), never touches the wing with its fin, hanging or falling,
+falls at least 8 m clear in two seconds with the stick
 held any way, lights only after the drop, and starts at the bomber's place and speed when
 dropped from the bomber's cockpit; the bomber holds 45,000 ft with it and turns for home
 without it. `AirportSightTest` checks that the airport marker sits on the runway in the
@@ -308,7 +318,7 @@ angle; and every triangle faces the way its normals point (until 2026-12-22 the 
 half of every aircraft was lit from the wrong side). Contrails and wingtip vapour are
 checked to stay joined to the aircraft and to fade in. `SceneryTest` checks the light at
 each time of day, that cloud shadows lie under their clouds, that clouds are drawn far to near
-from every side, that ground patterns repeat with the 48 km wrap, that woods are as bright from
+from every side, that ground patterns repeat with the 48 km wrap, that the houses that stand up are the ones painted, that woods are as bright from
 afar as up close, that the parked aircraft stand on their wheels clear of everything on the
 apron, and that flames start at the model's nozzles. `ModelPreviewTest` draws each model in software (no GPU) from four sides, with
 everything moved, and from the cockpit; CI keeps the pictures with each run as
@@ -316,6 +326,19 @@ everything moved, and from the cockpit; CI keeps the pictures with each run as
 
 ## What is not verified
 
+- **The second set of cockpits, the villages, the rock and the flight-model corrections of 2026-12-23 have
+  not been on a phone.** They were checked by the tests and in pictures of the game's own
+  renderer on a PC. On that laptop the outside views take about 1 ms a frame longer (21 to 24 ms), the
+  cockpits the same as before (16 to 18 ms). The cockpits follow photos of the real panels for
+  colour, shape and the kind of instruments; what each dial reads, and the exact places, are this simulator's own.
+  The turbine speed and temperature dials follow the throttle, since the flight model has neither.
+- **What the flight model was compared with on 2026-12-23**: published fact sheets, and flight
+  reports for the Mach 3 bomber and the rocket plane. Changed because of them: the fighter's top
+  speed at 1,500 ft (Mach 1.47 to 1.22), the heavy bomber's at 35,000 ft (0.89 to 0.85), the Mach 3 bomber's
+  fuel (100 to 127 t, so 242 t in all). About Mach 1.2 for the fighter low down is a figure often
+  quoted, not one found in an official source. Still off: the Mach 3 bomber leaves the runway after 1,870 m at 204
+  knots, where a flight report has about 2,250 m at 215; the swing-wing bomber reaches Mach 1.04
+  at 40,000 ft with full fuel, where 1.25 is published for no stated weight. There is no wind or turbulence.
 - **The cockpits, the new flight display and the new colours of 2026-12-23 have not been on a
   phone.** They were checked by the tests and in pictures of the game's own renderer and HUD on a
   PC. On that laptop a cockpit frame takes 16 to 17 ms, against 19 to 22 before (the ground behind
@@ -347,8 +370,8 @@ everything moved, and from the cockpit; CI keeps the pictures with each run as
 - **The Mach 3 bomber, the airport marker and the wing drop** work on the owner's phone
   (0.1.34, 2026-12-23). The bomber's outline, laid over the drawing, agrees to about a line's width from the
   side, above and in front. Its span, lengths and wing sweep are printed on that drawing; its
-  weights, thrust and top speed are as remembered, not looked up again, and it carries 100 of
-  about 136 tonnes of fuel so that it can use a 3,000 m runway. Handling is a guess tuned until
+  thrust and top speed are as remembered; its weight was looked up on 2026-12-23, and it carries 127 of
+  about 136 tonnes of fuel. Handling is a guess tuned until
   the tests passed. Nothing in the game stops the rocket plane flying through the bomber: they
   don't collide. In flight, frame times on the PC are the same as before (18 to 20 ms).
 - **Phone testing so far is one phone** (the owner's): tilt directions work, frame rate
@@ -379,8 +402,7 @@ everything moved, and from the cockpit; CI keeps the pictures with each run as
   faster. The figures were compared with published ones as remembered, not looked up again.
   Still not like the real ones: the bombers carry part of their real fuel so that they can
   use a 3,000 m runway; the swing-wing bomber reaches Mach 1.29 at 30,000 ft but only 1.04 at
-  40,000 ft with full fuel; the fighter gets to Mach 1.47 at 1,500 ft (real ones are kept near
-  Mach 1.2), with **OVERSPEED** flashing.
+  40,000 ft with full fuel.
 - The first graphics and HUD changes of 2026-12-22 (lighting, flames, trails, sky, ground patterns,
   HUD layout) were checked by running the game's own renderer
   and HUD on a PC and drawing the result in a browser (WebGL 2), 17 scenes at 2340×1080 and

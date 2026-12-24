@@ -150,7 +150,51 @@ class AirLaunchTest {
         assertNull(s.telemetry().companion)
     }
 
-    /** Hanging there, the two models touch only at the pylon and where the fin sits in its slot. */
+    private fun triangles(spec: AircraftSpec, leave: Set<PartKind>) = AircraftModels.build(spec).parts.filter { it.kind !in leave }
+        .flatMap { p -> (p.mesh.indices step 30).map { i -> List(3) { k -> Vec3(p.mesh[i + 10 * k].toDouble(), p.mesh[i + 10 * k + 1].toDouble(), p.mesh[i + 10 * k + 2].toDouble()) } } }
+
+    /** Whether the line from [a] to [b] goes through the triangle [t]. */
+    private fun pierces(a: Vec3, b: Vec3, t: List<Vec3>): Boolean {
+        val d = b - a; val e1 = t[1] - t[0]; val e2 = t[2] - t[0]
+        val p = d cross e2; val det = e1 dot p
+        if (kotlin.math.abs(det) < 1e-12) return false
+        val s = a - t[0]; val u = (s dot p) / det
+        if (u < 0 || u > 1) return false
+        val q = s cross e1; val v = (d dot q) / det
+        return v >= 0 && u + v <= 1 && ((e2 dot q) / det) in 0.0..1.0
+    }
+
+    /** The fin stands in the slot in the bomber's flap, not through the wing, while it hangs there and as it falls away. */
+    @Test
+    fun theFinClearsTheWing() {
+        val moving = setOf(PartKind.NOSE_GEAR, PartKind.MAIN_GEAR, PartKind.NOSE_DOOR, PartKind.MAIN_DOOR, PartKind.COCKPIT, PartKind.STROBES, PartKind.NOZZLE_GLOW, PartKind.PYLON, PartKind.FLAP_PLUG)
+        val rocket = triangles(Aircraft.rocketPlane, moving)
+        val wing = triangles(Aircraft.heavyBomber, moving).filter { t -> t.any { it.y > 2.0 && it.y < 8.0 } && t.all { it.z < AirLaunch.HANG.z - 0.75 } }
+        // With the plug in, the same check must find the fin, or it isn't looking.
+        val plug = AircraftModels.build(Aircraft.heavyBomber).parts.single { it.kind == PartKind.FLAP_PLUG }.mesh
+        val plugged = (plug.indices step 30).map { i -> List(3) { k -> Vec3(plug[i + 10 * k].toDouble(), plug[i + 10 * k + 1].toDouble(), plug[i + 10 * k + 2].toDouble()) } }
+        fun touching(at: Vec3, turn: Quat, skin: List<List<Vec3>>): Int {
+            val there = rocket.map { t -> t.map { at + turn.rotate(it) } }
+            val top = there.minOf { t -> t.minOf { it.z } }
+            val low = skin.filter { t -> t.any { it.z > top } }
+            val wingLow = skin.maxOf { t -> t.maxOf { it.z } }
+            return there.filter { t -> t.any { it.z < wingLow } }.count { t -> low.any { w -> (0..2).any { k -> pierces(t[k], t[(k + 1) % 3], w) || pierces(w[k], w[(k + 1) % 3], t) } } }
+        }
+        assertTrue(touching(AirLaunch.HANG, Quat.IDENTITY, plugged) > 0)
+        assertEquals("hanging", 0, touching(AirLaunch.HANG, Quat.IDENTITY, wing))
+        // Falling with the stick hard over either way, or pulled, as well as left alone.
+        for ((how, stick) in listOf("hands off" to PilotInput(), "rolling left" to PilotInput(roll = -1.0), "rolling right" to PilotInput(roll = 1.0), "pulling" to PilotInput(pitch = 1.0), "pushing" to PilotInput(pitch = -1.0))) {
+            val s = mated(Aircraft.rocketPlane)
+            s.drop()
+            for (i in 1..12) {
+                s.fly(0.1) { stick }
+                val t = s.telemetry(); val m = t.companion!!
+                assertEquals("$how, %.2f s after the drop".format(i * 0.1), 0, touching(m.attitude.inverseRotate(t.position - m.position), m.attitude.conj() * t.attitude, wing))
+            }
+        }
+    }
+
+    /** Hanging there, the two models touch only at the pylon. */
     @Test
     fun itFitsUnderTheWing() {
         fun corners(spec: AircraftSpec, at: Vec3, leave: Set<PartKind>) = AircraftModels.build(spec).parts.filter { it.kind !in leave }

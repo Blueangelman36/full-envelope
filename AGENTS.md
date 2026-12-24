@@ -52,6 +52,11 @@ only pass/fail.
   120, and `tnoise(p / size)` reads a 240-patch table, so 240 x size must divide 48,000
   (`SceneryTest` checks it). Until 2026-12-22 they didn't, and every field changed colour at
   a wrap boundary. Noise in patches over 25 m uses `land` (unwrapped).
+- **The villages exist twice**: painted by TERRAIN_FS and, within 7 km of the runway, as houses from
+  `Villages.kt`, with the same hashes and sizes. Change both together (`SceneryTest` compares the numbers), and
+  look at one from 300 m: a mismatch shows as houses beside their painted shadows.
+- **Close rock is plain layered noise** (`onFace`). Lines drawn where noise crosses a level were tried and look like marble
+  or map contours.
 - **Ground noise is a texture** (`Meshes.noiseTable`, `uNoise`). Working it out in the shader
   instead cost 4 to 6 ms a frame on a laptop's graphics chip.
 - **Treetops are a texture too** (`Meshes.treetops`, `uTrees`, 240 m square, on `vWrap`): which
@@ -110,6 +115,11 @@ only pass/fail.
   each aircraft needs. `Pen` leaves a letter it has no shape for
   blank, so format figures with `figures()`, never `format()`: many phones write 0,69. Layers on a panel are
   millimetres apart (`lift`): two at the same lift flicker.
+- **Cockpit layouts** (`Cockpits.of`) follow photos of the real panels, looked at on 2026-12-23. `Dial` is in
+  order: round ones, then square ones from `GEAR`, then screens from `FLIGHT_SCREEN`; `square`
+  and `isScreen` depend on it. `topEdge` is the panel's upper edge (the rocket plane's is an arch);
+  `CockpitTest` keeps every instrument below it. The first `LIT` captions light up, so new ones that work go
+  before the rest. The throttles and yokes are low on purpose: 4 cm higher they hide the middle panel.
 - **The cockpit's depth is drawn before the ground**, with no colour, pushed back by a polygon
   offset. It looks redundant; without it a cockpit frame takes 6 to 10 ms longer on a laptop.
 - **`film()` is the last step of every shader that draws the world**, before `dither()`. A new
@@ -155,6 +165,11 @@ only pass/fail.
   from `leg.position`, so they follow the wheels.
 - **`structurePoints` are read off the 3D model**: `AircraftModelsTest` fails if a part sticks
   out more than 0.45 m beyond them, so update them with the shape.
+- **`hotLoss`** (`FlightSim.hotFactor`) cuts thrust when the air reaching the engine is hotter than 1.07 x
+  288 K. It is what stops the fighter at Mach 1.2 low down; its `ramCurve` has the loss at height
+  taken back out, so change them together. Anything that works out thrust must multiply by both, as
+  `thrust`, `trimThrottle` and `engine` do.
+- **Gravity comes from `Atmosphere.gravity`** (height and speed), not `G0`, wherever it moves an aircraft.
 - **`tsfcWet` is for the whole thrust at full afterburner**, not for the part it adds.
 - **Each 3D model must match its flight model**: wheels exactly at `spec.gear` contact
   points, eye at `spec.cockpit`, flames at `spec.nozzles`. `AircraftModelsTest` checks the
@@ -189,6 +204,9 @@ only pass/fail.
   (`FlightSim.dropRocket`). `AirLaunch.ON_BOMBER_DRAWING` leaves 0.17 m between the rocket
   plane's wingtips and the bomber on each side, so moving it, or reshaping the bomber's inner
   engines, runs them into each other (`AirLaunchTest`).
+- **`FLAP_PLUG` is a piece of the heavy bomber's right inner flap**, left out while the rocket plane hangs there
+  so its fin has a slot (`NOTCH_HALF` round `ON_BOMBER_DRAWING.y`). `AirLaunchTest.theFinClearsTheWing`
+  checks every triangle, hanging and falling.
 - **`SceneRenderer.drawParts` takes a `Craft`** (shape, snapshot, place), because two aircraft
   can be in the picture. Don't read `FlightSession.sim.spec` below it.
 - **Other aircraft are `Flyer`s, not `FlightSim`s** (`physics/Flyer.kt`): points that roll and

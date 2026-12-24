@@ -273,7 +273,7 @@ internal object Markings {
 
     /** The parts that take paint. A panel lying over another part must be here too, or it hides the mark. */
     val PAINTED = setOf(
-        PartKind.BODY, PartKind.NOSE, PartKind.RUDDER, PartKind.WINGTIP, PartKind.FLAP, PartKind.FLAPERON, PartKind.ELEVON, PartKind.AILERON,
+        PartKind.BODY, PartKind.NOSE, PartKind.RUDDER, PartKind.WINGTIP, PartKind.FLAP, PartKind.FLAP_PLUG, PartKind.FLAPERON, PartKind.ELEVON, PartKind.AILERON,
         PartKind.SPEED_BRAKE, PartKind.SPOILER,
     )
 

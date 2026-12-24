@@ -59,6 +59,16 @@ object Atmosphere {
     }
 
     /**
+     * What gravity comes to (m/s^2) for something at [altitudeM] going round the Earth at
+     * [horizontalMs]: weaker with height, and less still because the ground curves away
+     * beneath it. Nothing at a bomber's speed; 1.5% at Mach 3, 6% at Mach 6.
+     */
+    fun gravity(altitudeM: Double, horizontalMs: Double): Double {
+        val r = EARTH_RADIUS + altitudeM
+        return G0 * (EARTH_RADIUS / r) * (EARTH_RADIUS / r) - horizontalMs * horizontalMs / r
+    }
+
+    /**
      * Calibrated airspeed (m/s) from Mach and static pressure: what the airspeed
      * indicator reads. Uses the Rayleigh pitot formula above Mach 1, where a
      * shock stands in front of the probe.
