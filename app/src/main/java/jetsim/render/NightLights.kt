@@ -43,11 +43,10 @@ internal class Lamps {
 internal object NightLights {
     /** The four glide-slope lights turn from red to white at these angles, degrees: two of each is 3 degrees. */
     val GLIDE_SLOPE = listOf(3.5, 3.17, 2.83, 2.5)
-    private const val PAPI_IN = 400.0
 
-    /** The glide-slope lights of both ends of a runway [length] long. Shown by day too, as real ones are. */
-    fun glideSlope(length: Double): FloatArray = Lamps().apply {
-        for ((x, side, way) in listOf(Triple(PAPI_IN, -1.0, -1.0), Triple(length - PAPI_IN, 1.0, 1.0)))
+    /** The glide-slope lights of both ends of a runway. Shown by day too, as real ones are. */
+    fun glideSlope(field: Field): FloatArray = Lamps().apply {
+        for ((x, side, way) in listOf(Triple(field.aim, -1.0, -1.0), Triple(field.airport.lengthM - field.aim, 1.0, 1.0)))
             for ((k, angle) in GLIDE_SLOPE.withIndex()) add(Vec3(x + way * 0.7, side * (papiY(k)), -0.8), Lamps.WHITE, 5.0, north = way, angle = sin(angle.rad()))
     }.build()
 
@@ -55,8 +54,8 @@ internal object NightLights {
     fun papiY(k: Int) = 32.0 + 9.0 * k
 
     /** The runway's, the approach's and the taxiways' lights, in the runway's own frame: x along it from its start, y to the right. */
-    fun field(): FloatArray = Lamps().apply {
-        val l = FlightSim.RUNWAY_LENGTH_M
+    fun field(field: Field): FloatArray = Lamps().apply {
+        val l = field.airport.lengthM
         val hw = FlightSim.RUNWAY_WIDTH_M / 2 + 1.0
         var x = 0.0
         while (x <= l) {
@@ -71,21 +70,20 @@ internal object NightLights {
             add(Vec3(at, y.toDouble(), -0.6), Lamps.GREEN, 1.3, north = out)
             add(Vec3(at, y.toDouble(), -0.6), Lamps.RED, 1.0, north = -out)
         }
-        for (k in 1..15) for (y in if (k == 5) (-14..14 step 2) else (-2..2 step 1)) add(Vec3(-60.0 * k, y.toDouble(), -3.5), Lamps.WHITE, 1.5, north = -1.0)
+        for (k in 1..field.bars) for (y in if (k == 5) (-14..14 step 2) else (-2..2 step 1)) add(Vec3(-60.0 * k, y.toDouble(), -3.5), Lamps.WHITE, 1.5, north = -1.0)
         var t = 0.0
-        while (t <= l) {
-            for (y in listOf(77.5, 102.5)) if (y < 100 || t !in 650.0..1150.0) add(Vec3(t, y, -0.4), Lamps.BLUE, 0.30)
+        while (field.taxiway && t <= l) {
+            for (y in listOf(77.5, 102.5)) if (y < 100 || t !in field.apron) add(Vec3(t, y, -0.4), Lamps.BLUE, 0.30)
             t += 60.0
         }
-        for (c in listOf(40.0, 1500.0, 2960.0)) for (y in listOf(34.0, 52.0, 68.0)) for (s in listOf(-12.5, 12.5)) add(Vec3(c + s, y, -0.4), Lamps.BLUE, 0.30)
+        for (c in field.links) for (y in listOf(34.0, 52.0, 68.0)) for (s in listOf(-12.5, 12.5)) add(Vec3(c + s, y, -0.4), Lamps.BLUE, 0.30)
         // The apron's floodlights, and red lamps on what stands highest.
-        for (m in Meshes.MASTS) add(Vec3(m, 137.0, -20.0), Lamps.WHITE, 2.2)
-        for (at in listOf(Vec3(1400.0, 130.0, -34.5), Vec3(580.0, 260.0, -11.0), Vec3(820.0, 170.0, -23.5), Vec3(1060.0, 170.0, -23.5))) add(at, Lamps.RED, 0.8)
+        for (m in field.masts) add(Vec3(m, 137.0, -20.0), Lamps.WHITE, 2.2)
+        for (at in listOf(field.tower + Vec3(0.0, 0.0, -field.towerM - 6.5), field.tankLamp) + field.hangars.filterIndexed { i, _ -> i % 2 == 1 }.map { Vec3(it, 170.0, -23.5) }) add(at, Lamps.RED, 0.8)
     }.build()
 
     /** On top of the control tower: it turns, so it flashes white, then green. */
-    val BEACON_AT = Vec3(1400.0, 130.0, -35.5)
-    fun beacon(green: Boolean): FloatArray = Lamps().apply { add(BEACON_AT, if (green) Lamps.GREEN else Lamps.WHITE, 14.0) }.build()
+    fun beacon(field: Field, green: Boolean): FloatArray = Lamps().apply { add(field.tower + Vec3(0.0, 0.0, -field.towerM - 7.5), if (green) Lamps.GREEN else Lamps.WHITE, 14.0) }.build()
 
     /** How bright the beacon is at [timeS], and whether it is its green side: one flash every 2.5 seconds. */
     fun beaconAt(timeS: Double): Pair<Double, Boolean> {

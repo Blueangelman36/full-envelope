@@ -29,8 +29,8 @@ class NightTest {
     @Test
     fun theGlideSlopeLightsShowTheGlideSlope() {
         assertTrue("LAMP_VS no longer reads the angle", Shaders.LAMP_VS.contains("smoothstep(aHow.z - 0.0008, aHow.z + 0.0008, to.y)"))
-        val all = lamps(NightLights.glideSlope(FlightSim.RUNWAY_LENGTH_M))
-        for ((name, end, way) in listOf(Triple("from the south", all.filter { it.north < 0 }, -1.0), Triple("from the north", all.filter { it.north > 0 }, 1.0))) {
+        for (field in Field.ALL) lamps(NightLights.glideSlope(field)).let { all -> for ((end0, end, way) in listOf(Triple("start", all.filter { it.north < 0 }, -1.0), Triple("far end", all.filter { it.north > 0 }, 1.0))) {
+            val name = "${field.airport.label}, from the $end0"
             assertEquals(4, end.size)
             val whites = listOf(2.0, 3.0, 4.0).map { deg ->
                 val aim = end.map { it.at.x }.average()
@@ -41,12 +41,21 @@ class NightTest {
             assertEquals(name, listOf(0, 2, 4), whites)
             // They stand on the left of whoever is landing, and clear of the runway.
             for (l in end) assertTrue("$name: on the wrong side", l.at.y * way > FlightSim.RUNWAY_WIDTH_M / 2 + 5)
+        } }
+    }
+
+    /** Every lamp of an airport is over level ground: the approach lights reach the furthest out. */
+    @Test
+    fun noLampIsInAHillside() {
+        for (f in Field.ALL) for (l in lamps(NightLights.field(f)) + lamps(NightLights.beacon(f, true))) {
+            val p = f.airport.place(l.at)
+            assertEquals("${f.airport.label}: a lamp at ${l.at}", f.airport.elevationM, Terrain.height(p.y, p.x), 1e-6)
         }
     }
 
     @Test
     fun theRunwaysLightsAreOnTheRunwaysEdge() {
-        val all = lamps(NightLights.field())
+        val all = lamps(NightLights.field(Field.HOME))
         println("${all.size} lamps on the airfield")
         val edge = all.filter { it.blue < 0.9f && abs(abs(it.at.y) - FlightSim.RUNWAY_WIDTH_M / 2 - 1) < 0.01 }
         assertEquals("edge lights", 51 * 2 * 2, edge.size)
@@ -78,7 +87,8 @@ class NightTest {
         for (part in listOf("fract(w / 48.0 + 0.5) - 0.5) * 48.0", "fract(w / 96.0 + 0.5) - 0.5) * 96.0")) assertTrue("the shader has no $part", Shaders.TERRAIN_FS.contains(part))
         assertEquals(48.0, Towns.STEP_M, 0.0); assertEquals(96.0, Towns.LANES_M, 0.0)
         var villages = 0; var count = 0
-        for (cx in -7..7) for (cy in -7..7) {
+        // Round the home field and, further south, the lake's.
+        for (cx in -7..7) for (cy in -7..15) {
             val v = Towns.village(cx, cy)
             if (v.isEmpty()) continue
             villages++; count += v.size
@@ -91,7 +101,7 @@ class NightTest {
                 val pool = minOf(hypot(off(wx, 96.0), off(wy, 48.0)), hypot(off(wy, 96.0), off(wx, 48.0)))
                 assertTrue("a lamp %.1f m from its pool".format(pool), pool < 3.0)
                 assertEquals("a lamp in the air or underground", Terrain.height(p.y, p.x) + 6.0, -p.z, 0.01)
-                assertTrue("a street lamp by the runway", Terrain.distanceToRunway(p.y, p.x) > 1000)
+                assertTrue("a street lamp by the runway", Terrain.clearing(p.y, p.x) > 1000)
             }
         }
         println("$villages villages, $count street lamps")
@@ -117,7 +127,9 @@ class NightTest {
 
     @Test
     fun theFloodlightsAreWhereTheMastsAre() {
-        assertTrue(Shaders.LAMPS_GLSL.contains("vec3(${Meshes.MASTS.joinToString(", ")})"))
+        // The shader is told where they are along the runway (uMasts), and has how far aside itself.
+        assertTrue(Shaders.LAMPS_GLSL.contains("q.x - uMasts") && Shaders.LAMPS_GLSL.contains("q.y - 116.0"))
+        for (f in Field.ALL) { assertEquals(3, f.masts.size); assertTrue(f.masts.all { it in f.apron }) }
         // The beacon: a flash every 2.5 s, white and green in turn.
         val flashes = (0 until 1000).map { NightLights.beaconAt(it * 0.01) }
         val lit = flashes.count { it.first > 0 } / 1000.0

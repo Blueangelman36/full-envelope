@@ -16,7 +16,9 @@ import android.view.View
 import android.view.WindowInsets
 import jetsim.physics.AirLaunch
 import jetsim.physics.Aircraft
+import jetsim.physics.Airport
 import jetsim.physics.AircraftSpec
+import jetsim.physics.Vec3
 import jetsim.physics.Challenge
 import jetsim.physics.ChallengeKind
 import jetsim.physics.ChallengeState
@@ -72,7 +74,7 @@ class HudView(
 ) : View(context) {
 
     private enum class Action { GEAR, FLAPS, BRAKE, SPEEDBRAKE, VIEW, DROP, MENU }
-    private enum class Page { MAIN, SETTINGS, AIRCRAFT, CHALLENGES, ENVIRONMENT, FAILURES }
+    private enum class Page { MAIN, SETTINGS, AIRCRAFT, CHALLENGES, ENVIRONMENT, FAILURES, AIRPORTS }
     private class Button(val action: Action, val rect: RectF)
     private class MenuItem(val label: String, val rect: RectF, val slide: Slide?, val onTap: () -> Unit)
     /** @property slide makes it a bar to drag instead of a button to tap */
@@ -216,7 +218,7 @@ class HudView(
     }
 
     private fun setControlsFor(spec: AircraftSpec, start: StartPoint) {
-        throttle = FlightSim.startThrottle(spec, start)
+        throttle = FlightSim.startThrottle(spec, start, settings.route)
         brakes = start.brakes
         speedBrake = false
         flaps = FlightSim.startFlaps(spec, start)
@@ -850,7 +852,7 @@ class HudView(
             val tip = min(min(y(0), y(1)), min(y(2), y(3))) - unit * 0.25f
             caret(canvas, mx, tip, 0f, unit * 0.45f)
             // No word on the head-up display, among its figures, nor at the edges, where it would run under the throttle or the buttons.
-            if (g?.readable != true && mx > throttleRect.right + unit * 2f && mx < buttons.first().rect.left - unit * 2f) label(canvas, "AIRPORT", mx, tip - unit * 0.95f, color = airportColor, size = baseText * 0.7f)
+            if (g?.readable != true && mx > throttleRect.right + unit * 2f && mx < buttons.first().rect.left - unit * 2f) label(canvas, FlightSession.settings.landAt.short.let { if (it == "HOME") "AIRPORT" else it }, mx, tip - unit * 0.95f, color = airportColor, size = baseText * 0.7f)
         }
         line.color = hudColor
     }
@@ -879,7 +881,7 @@ class HudView(
         // With the wind there, as a tower gives it: where from, and how strong.
         val w = settings.weather
         val wind = if (w.windKt < 0.5 || FlightSession.challenge != null) "" else " · WIND %03d/%.0f".format(w.windFromDeg.roundToInt().let { if (it % 360 == 0) 360 else it }, if (settings.units == Units.METRIC) w.windKt * KMH_PER_KT else w.windKt)
-        val words = "AIRPORT " + distance(a.distanceM) + wind
+        val words = settings.landAt.let { if (it == Airport.HOME) "AIRPORT " else it.label.uppercase() + " " } + distance(a.distanceM) + wind
         val size = baseText * 0.75f
         text.textSize = size
         val x = width / 2f - text.measureText(words) / 2
@@ -1200,6 +1202,7 @@ class HudView(
             page == Page.ENVIRONMENT -> "ENVIRONMENT"
             page == Page.CHALLENGES -> "CHALLENGES"
             page == Page.FAILURES -> "FAILURES"
+            page == Page.AIRPORTS -> "AIRPORTS"
             challenge?.finished == true -> result
             t.crashed && challenge?.yours == 0.0 -> "SHOT DOWN"
             t.crashed -> "CRASHED: ${t.crashReason}"
@@ -1213,6 +1216,7 @@ class HudView(
             Page.AIRCRAFT -> aircraftEntries()
             Page.CHALLENGES -> challengeEntries()
             Page.FAILURES -> failureEntries(t)
+            Page.AIRPORTS -> airportEntries()
             Page.ENVIRONMENT -> environmentEntries()
         }
         menuItems.clear()
@@ -1255,6 +1259,7 @@ class HudView(
         var y = min(top + rows * (rowH + gap) + unit, height - margin - unit * 2.4f)
         val note = when (page) {
             Page.FAILURES -> "Tap to break something now. It stays broken until you mend it or start a new flight. The surprise comes within three minutes of take-off."
+            Page.AIRPORTS -> about(airportAsked ?: settings.landAt)
             Page.CHALLENGES -> "Both are flown in the stealth fighter, in still, fair weather. Your best times are kept on this phone."
             Page.ENVIRONMENT -> if (challenge != null) "The challenges are always flown in still, fair weather; this is for your other flights." else runwayWind(settings.weather)
             Page.MAIN -> challenge?.kind?.how ?: "Tilt to fly · drag the picture to move the camera · Back again to quit."
@@ -1287,6 +1292,8 @@ class HudView(
         }
         for (s in spec.starts) e += Entry(spec.startLabel(s)) { applyStart(s) }
         e += Entry("Aircraft: ${spec.name}") { page = Page.AIRCRAFT }
+        val (from, to) = settings.route
+        e += Entry("Airports: " + if (from == to) from.label else "${from.label} to ${to.label}") { airportAsked = null; page = Page.AIRPORTS }
         e += Entry("Challenges") { page = Page.CHALLENGES }
         e += Entry("Failures: " + if (t.failures.any) "something is broken" else if (settings.surpriseFailure) "surprise" else "none", highlight = t.failures.any) { page = Page.FAILURES }
         e += Entry("Other aircraft: ${settings.traffic.label}") { change(settings.copy(traffic = settings.traffic.next())) }
@@ -1304,6 +1311,29 @@ class HudView(
         return Aircraft.all.map { a ->
             Entry(a.name, highlight = a.id == current) { if (a.id == current) page = Page.MAIN else selectAircraft(a) }
         } + Entry("Back") { page = Page.MAIN }
+    }
+
+    /** The airport last tapped on the Airports page, which the note there is about. */
+    private var airportAsked: Airport? = null
+
+    /** Taking off in the left column, landing in the right. */
+    private fun airportEntries(): List<Entry> {
+        fun choice(what: String, now: Airport, set: (Airport) -> Settings) =
+            Airport.entries.map { a -> Entry("$what ${a.label}", highlight = a == now) { airportAsked = a; change(set(a)) } }
+        return choice("Take off from:", settings.takeOffFrom) { settings.copy(takeOffFrom = it) } + Entry("Back") { page = Page.MAIN } +
+            choice("Land at:", settings.landAt) { settings.copy(landAt = it) }
+    }
+
+    /** An airport in a line: its runway, its height, where it is, and whether this aircraft can use it. */
+    private fun about(a: Airport): String {
+        val metric = settings.units == Units.METRIC
+        fun size(m: Double) = if (metric) "%,d m".format((m / 10).roundToInt() * 10) else "%,d ft".format((m / M_PER_FT / 100).roundToInt() * 100)
+        val (one, other) = a.numbers
+        val where = if (a == Airport.HOME) ", at sea level" else a.place(Vec3.ZERO).let { p ->
+            ", ${size(a.elevationM)} up, ${distance(hypot(p.x, p.y))} ${if (p.x < 0) "south" else "north"} of the home field" }
+        val spec = FlightSession.sim.spec
+        val short = if (!spec.canTakeOff || a.isLongEnoughFor(spec)) "" else " Too short for you to take off with full tanks."
+        return "${a.label}: runway %02d/%02d, ${size(a.lengthM)} long$where.".format(minOf(one, other), maxOf(one, other)) + short.ifEmpty { " A new take-off point counts from your next flight." }
     }
 
     private fun challengeEntries(): List<Entry> = ChallengeKind.entries.map { k ->
@@ -1351,14 +1381,15 @@ class HudView(
         return "%03d° %s".format(if (d == 0) 360 else d, names[(d / 45.0).roundToInt() % 8])
     }
 
-    /** What the wind means for a take-off or landing: the runway points due north. */
+    /** What the wind means for a landing, on the runway it is to be on. */
     private fun runwayWind(w: Weather): String {
         if (w.windKt < 0.5) return "No wind on the runway. The weather changes at once, and this flight carries on in it."
-        val (ahead, right) = w.onRunway()
+        val at = settings.landAt
+        val (ahead, right) = w.onRunway(at.headingDeg)
         fun kt(v: Double) = if (settings.units == Units.METRIC) "%.0f km/h".format(abs(v) * KMH_PER_KT) else "%.0f kt".format(abs(v))
         val along = if (abs(ahead) < 0.5) "no headwind" else if (ahead > 0) "headwind ${kt(ahead)}" else "tailwind ${kt(ahead)}"
         val across = if (abs(right) < 0.5) "no crosswind" else "crosswind ${kt(right)} from the ${if (right > 0) "right" else "left"}"
-        return "On the runway: $along, $across. The wind is stronger higher up."
+        return "${if (at == Airport.HOME) "On the runway" else "Landing at ${at.label}"}: $along, $across. The wind is stronger higher up."
     }
 
     private fun failureEntries(t: Telemetry): List<Entry> {

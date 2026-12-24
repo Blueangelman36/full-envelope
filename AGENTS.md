@@ -52,6 +52,17 @@ only pass/fail.
   120, and `tnoise(p / size)` reads a 240-patch table, so 240 x size must divide 48,000
   (`SceneryTest` checks it). Until 2026-12-22 they didn't, and every field changed colour at
   a wrap boundary. Noise in patches over 25 m uses `land` (unwrapped).
+- **Airports** (since 2026-12-24): `Airport` has the places, `Field` what stands at each, all in the airport's own frame (x
+  along the runway from its start, y right, z down from its surface); `Airport.place` turns it into the world. The home
+  field's own frame is the world's. Never write a runway's position as numbers: ask `Airport` or `Field`.
+- **The ground is levelled round each airport in both height functions**, with the airports' numbers
+  written out again in TERRAIN_GLSL (`AirportGroundTest` compares them). `Terrain.distanceToRunway` is the home field's alone, because the
+  hills, lakes and mountains are laid out round it: using the nearest runway there would move them. For
+  keeping clear of a runway use `clearing`, in both copies.
+- **Coarse drawing grids level a wider patch** (1.5 x spacing), or their triangles cut through a runway in the mountains.
+- **`Route.from` counts at a reset, `Route.to` at once.** Names saved on phones: `Airport` (`takeOffFrom`, `landAt`). Never rename one.
+- **The strip must stay clear of the mountain run's rings** (10 km now), and is too short on purpose for
+  all but the fighter: `Airport.isLongEnoughFor` is what the menu warns from, and the test measures it.
 - **The villages exist twice**: painted by TERRAIN_FS and, within 7 km of the runway, as houses from
   `Villages.kt`, with the same hashes and sizes. Change both together (`SceneryTest` compares the numbers), and
   look at one from 300 m: a mismatch shows as houses beside their painted shadows.
@@ -74,7 +85,7 @@ only pass/fail.
   directions of view (`cloudOrders`) so that near puffs cover far ones. Light and rim glow follow
   the whole cloud (`vLump`), not each puff, or clouds look like froth.
 - **`dither()`** in sky, haze and clouds hides colour bands. It looks pointless; leave it.
-- **The apron** (`Meshes.buildings`, `Meshes.PARKED`) is on flat ground at sea level, which its
+- **The aprons** (`Meshes.buildings`, `Field.parked`) are on level ground, which their
   shadows assume. Parked aircraft stand by `AircraftModels.stance` (legs at full length), not by
   the flight model's resting height, which would sink their wheels.
 - **Terrain grids are snapped to twice their own spacing** and drawn finest first. The
@@ -212,7 +223,7 @@ only pass/fail.
   much they show and `Daylight.bright` how bright a white thing in full light is: by day 0 and 1 exactly, so that day
   pictures stay as they were. Anything drawn in a fixed colour that doesn't glow must be multiplied by `bright`.
 - **Street lamps exist twice**: `Towns` hangs them, TERRAIN_FS (`street`) paints the light under them, on the same 96 m
-  lanes and 48 m steps (`NightTest`). The apron's floodlights too: `Meshes.MASTS` and LAMPS_GLSL.
+  lanes and 48 m steps (`NightTest`). The apron's floodlights too: `Field.masts`, given to LAMPS_GLSL as `uMasts`.
 - **An aircraft's lights are found in its mesh** (`NightLights.of`): corners with gloss -1 are a lamp. Gloss -2 is a window: glass
   by day, lit at night. Don't use -1 on an aircraft for anything that isn't a lamp.
 - **The moon takes the sun's place** in `Daylight.sun`, and its height must stay above 0 at every hour: shadows and cloud light divide by it.
@@ -289,7 +300,7 @@ only pass/fail.
 
 ## Coordinates
 
-- World: NED, x north, y east, z down, metres. Runway from (0,0) to (3000,0), heading north.
+- World: NED, x north, y east, z down, metres. The home field's runway from (0,0) to (3000,0), heading north.
 - Body: x forward, y right wing, z down. Positive elevator = trailing edge down (nose down);
   positive aileron = roll right; positive rudder = yaw right.
 - GL: x = east, y = up, z = south.

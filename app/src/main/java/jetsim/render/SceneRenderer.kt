@@ -9,6 +9,7 @@ import jetsim.app.FlightSession
 import jetsim.app.Graphics
 import jetsim.physics.Aircraft
 import jetsim.physics.AircraftSpec
+import jetsim.physics.Airport
 import jetsim.physics.ChallengeState
 import jetsim.physics.EngineKind
 import jetsim.physics.FlightSim
@@ -35,6 +36,7 @@ import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.round
 import kotlin.math.sin
@@ -70,8 +72,6 @@ class SceneRenderer : GLSurfaceView.Renderer {
         /** The ground and sky reach at least this far (metres); further when the horizon does. */
         private const val MIN_REACH = 500000.0
 
-        private val SCENERY_CENTRE = Vec3(1000.0, 0.0, 0.0)
-
         /** Default chase camera: 30.8 m from the jet, 13 degrees above its tail. */
         private const val CHASE_DISTANCE = 30.8
         private const val CHASE_ELEVATION_DEG = 13.1
@@ -82,7 +82,8 @@ class SceneRenderer : GLSurfaceView.Renderer {
         /** Side of the map of the aircraft's shadows on itself; LIT_FS has the number too. */
         private const val SHADOW_N = 1024
 
-        private val APRON = Vec3(900.0, 120.0, 0.0)
+        /** Within this of an airport's apron its buildings are drawn, and their shadows (metres). */
+        private const val NEAR_FIELD = 15000.0
         /** Beyond this the parked aircraft are only a few dots each, and not drawn (metres). */
         private const val PARKED_REACH = 6000.0
         /** Beyond this another aircraft in flight is under a pixel, and not drawn (metres). */
@@ -125,11 +126,20 @@ class SceneRenderer : GLSurfaceView.Renderer {
     private lateinit var skyMesh: Gl.Mesh
     private lateinit var terrainFull: Gl.IndexedMesh
     private lateinit var terrainRing: Gl.IndexedMesh
-    private lateinit var airfieldMesh: Gl.Mesh
+    private var places = emptyList<Place>()
+    /** An airport ready to draw: what is in its own frame, and [country], which lies along the world's axes from its place. */
+    private class Place(
+        val field: Field, val surface: Gl.Mesh, val runwayside: Gl.Mesh, val buildings: Gl.Mesh, val country: Gl.Mesh,
+        val middle: Vec3, val radius: Double, val lamps: Gl.Mesh, val glideSlope: Gl.Mesh, val beacon: List<Gl.Mesh>,
+    ) {
+        /** How much lower the curve of the Earth puts it than flat ground would, as TERRAIN_VS lowers the ground; 0 beside its runway. */
+        var sunk = 0.0
+        /** From the camera to the airport's place, for this frame. */
+        var at = Vec3.ZERO
+        var near = false
+    }
     private lateinit var flameMesh: Gl.Mesh
-    private lateinit var sceneryMesh: Gl.Mesh
-    private lateinit var buildingsMesh: Gl.Mesh
-    /** The kinds of aircraft in [Meshes.PARKED], the mesh, its paint, and its place on its wheels. */
+    /** The kinds of aircraft in [Field.parked], the mesh, its paint, and its place on its wheels. */
     private val parked = HashMap<String, Parked>()
     /** Aircraft of the traffic, one mesh each: by [AircraftSpec.id] and whether the wheels are down. */
     private val passing = HashMap<Pair<String, Boolean>, Passing>()
@@ -137,12 +147,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
     private lateinit var nextRingMesh: Gl.Mesh
     private lateinit var ringMesh: Gl.Mesh
     private class Parked(val mesh: Gl.Mesh, val skin: SkinStyle, val radius: Double, val height: Double, val attitude: Quat)
-    /** Everything in the scenery mesh is within this of [SCENERY_CENTRE]. */
-    private var sceneryRadius = 0.0
     private lateinit var sockMesh: Gl.Mesh
-    private lateinit var fieldLamps: Gl.Mesh
-    private lateinit var glideSlopeLamps: Gl.Mesh
-    private lateinit var beaconLamps: List<Gl.Mesh>
     private lateinit var landingLamp: Gl.Mesh
     private lateinit var starMesh: Gl.Mesh
     private lateinit var townMesh: Gl.DynamicMesh
@@ -233,16 +238,17 @@ class SceneRenderer : GLSurfaceView.Renderer {
         val grid = Meshes.terrainGrid(GRID_N)
         terrainFull = Gl.IndexedMesh(grid, intArrayOf(2), Meshes.terrainIndices(GRID_N, 0))
         terrainRing = Gl.IndexedMesh(grid, intArrayOf(2), Meshes.terrainIndices(GRID_N, GRID_HOLE))
-        airfieldMesh = Gl.Mesh(Meshes.airfield(), intArrayOf(3, 2, 1))
         flameMesh = Gl.Mesh(Meshes.flame(), lit)
-        val scenery = Meshes.scenery()
-        sceneryMesh = Gl.Mesh(scenery, lit)
-        buildingsMesh = Gl.Mesh(Meshes.buildings(), lit)
         sockMesh = Gl.Mesh(Meshes.windsock(), lit)
         fun lamps(data: FloatArray) = Gl.Mesh(data, Lamps.LAYOUT, GLES30.GL_POINTS)
-        fieldLamps = lamps(NightLights.field())
-        glideSlopeLamps = lamps(NightLights.glideSlope(FlightSim.RUNWAY_LENGTH_M))
-        beaconLamps = listOf(false, true).map { lamps(NightLights.beacon(it)) }
+        places = Field.ALL.map { f ->
+            val a = f.airport
+            val country = Meshes.country(a)
+            val middle = Vec3(a.north, a.east, -a.elevationM)
+            Place(f, Gl.Mesh(Meshes.airfield(f), intArrayOf(3, 2, 1)), Gl.Mesh(Meshes.runwayside(f), lit), Gl.Mesh(Meshes.buildings(f), lit), Gl.Mesh(country, lit), middle,
+                (country.indices step 10).maxOf { (Vec3(country[it].toDouble() + a.north, country[it + 1].toDouble() + a.east, country[it + 2].toDouble()) - middle).length() },
+                lamps(NightLights.field(f)), lamps(NightLights.glideSlope(f)), listOf(false, true).map { lamps(NightLights.beacon(f, it)) })
+        }
         landingLamp = lamps(Lamps().apply { add(Vec3.ZERO, Lamps.WHITE, 9.0, north = 1.0) }.build())
         starMesh = Gl.Mesh(NightLights.stars(), intArrayOf(3, 4), GLES30.GL_POINTS)
         townMesh = Gl.DynamicMesh(Towns().data.size, Lamps.LAYOUT, GLES30.GL_POINTS)
@@ -252,7 +258,6 @@ class SceneRenderer : GLSurfaceView.Renderer {
         ringMesh = Gl.Mesh(Meshes.ring(MountainRun.RADIUS_M, floatArrayOf(0.80f, 0.90f, 1.0f, -1f)), lit)
         parked.clear()
         passing.clear()
-        sceneryRadius = (scenery.indices step 10).maxOf { (Vec3(scenery[it].toDouble(), scenery[it + 1].toDouble(), scenery[it + 2].toDouble()) - SCENERY_CENTRE).length() }
         cloudMesh = null   // it went with the old GL context
         cloudsFor = null
         makeClouds()
@@ -265,7 +270,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
         locations.clear()
         modelOf(FlightSession.sim.spec)
         // Now, not when first seen: making one takes long enough to notice in flight.
-        for ((id, _, _) in Meshes.PARKED) if (id !in parked) parked[id] = park(id)
+        for (f in Field.ALL) for (s in f.parked) if (s.id !in parked) parked[s.id] = park(s.id)
 
         val bits = IntArray(1)
         GLES30.glGetIntegerv(GLES30.GL_STENCIL_BITS, bits, 0)
@@ -312,6 +317,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
         // Challenges are always flown in the same fair weather, or their best times would mean nothing.
         fun weather() = if (FlightSession.world.challenge != null) Weather.STILL else FlightSession.settings.weather
         FlightSession.sim.air.weather = weather()
+        FlightSession.sim.route = FlightSession.settings.route
         while (true) {
             when (val c = FlightSession.commands.poll() ?: break) {
                 is Command.Reset -> {
@@ -326,6 +332,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
                         val air = FlightSession.sim.air
                         FlightSession.sim = FlightSim(spec).also {
                             it.air.follow(air)
+                            it.route = FlightSession.settings.route
                             it.air.weather = FlightSession.settings.weather
                             it.reset(c.start ?: spec.starts.first())
                         }
@@ -423,17 +430,21 @@ class SceneRenderer : GLSurfaceView.Renderer {
         }
     }
 
-    /** Runs [each] for the parked aircraft that can be seen, with the model matrix set for it. */
-    private fun forParked(eye: Vec3, cam: Camera, each: (Parked) -> Unit) {
-        if ((APRON - eye).length() > PARKED_REACH) return
-        for ((id, north, east) in Meshes.PARKED) {
-            val p = parked[id] ?: continue
-            val at = Vec3(north, east, p.height) - eye
+    /** Runs [each] for the aircraft parked at [place] that can be seen, with the model matrix set for it. */
+    private fun forParked(place: Place, eye: Vec3, cam: Camera, each: (Parked) -> Unit) {
+        val f = place.field
+        if ((f.middle - eye).length() > PARKED_REACH) return
+        for (s in f.parked) {
+            val p = parked[s.id] ?: continue
+            val at = place.at + f.airport.turned(Vec3(s.x, s.y, p.height))
             if (!visible(at, p.radius * 1.5, cam)) continue
-            worldModel(at, p.attitude)
+            worldModel(at, f.airport.attitude * p.attitude)
             each(p)
         }
     }
+
+    /** The model matrix for what is made in [place]'s own frame. */
+    private fun fieldModel(place: Place) = worldModel(place.at, place.field.airport.attitude)
 
     /** The other aircraft of a wing drop, with its engines at cruise. */
     private fun cruising(t: Telemetry, c: LaunchMate) = flying(t, c.position, c.attitude, c.velocity, 1.0, 0.0)
@@ -511,7 +522,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
                 Camera(eye, if (toPlane.length() > 1) toPlane.normalized() else Vec3.X, Vec3(0.0, 0.0, -1.0), (zoomFor(toPlane.length(), 120.0) * adj.zoom.toFloat()).coerceIn(1f, 70f), nearFor(toPlane.length()))
             }
             CameraView.TOWER -> {
-                val eye = Vec3(1400.0, 130.0, -36.0)
+                val eye = Field.of(Airport.nearest(t.position)).towerEye
                 val toPlane = t.position - eye
                 Camera(eye, if (toPlane.length() > 1) toPlane.normalized() else Vec3.X, Vec3(0.0, 0.0, -1.0), (zoomFor(toPlane.length(), 300.0) * adj.zoom.toFloat()).coerceIn(1f, 70f), nearFor(toPlane.length()))
             }
@@ -582,7 +593,8 @@ class SceneRenderer : GLSurfaceView.Renderer {
     private val beamAt = FloatArray(3)
     private val beamWay = FloatArray(3)
     private var beam = 0f
-    /** The start of the runway from the camera, GL axes, and how strong its floodlights are. */
+    /** The airport nearest the camera: the start of its runway from there, GL axes, and how strong its floodlights are. */
+    private var field = Field.HOME
     private val fieldAt = FloatArray(3)
     private var flood = 0f
 
@@ -591,7 +603,9 @@ class SceneRenderer : GLSurfaceView.Renderer {
         GLES30.glUniform4f(loc(program, "uBeam"), beamAt[0], beamAt[1], beamAt[2], beam)
         GLES30.glUniform3fv(loc(program, "uBeamWay"), 1, beamWay, 0)
         GLES30.glUniform4f(loc(program, "uField"), fieldAt[0], fieldAt[1], fieldAt[2], flood)
-        GLES30.glUniform2f(loc(program, "uFieldWay"), 0f, 1f)
+        val way = field.airport.turned(Vec3.X)
+        GLES30.glUniform2f(loc(program, "uFieldWay"), way.y.toFloat(), way.x.toFloat())
+        GLES30.glUniform3f(loc(program, "uMasts"), field.masts[0].toFloat(), field.masts[1].toFloat(), field.masts[2].toFloat())
         GLES30.glUniform1f(loc(program, "uLamps"), light.lamps)
     }
 
@@ -633,7 +647,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
         sky = Overhead(TimeOfDay.at(FlightSession.settings.hour), weather, drift, eye, t.timeS, layer)
         setAtmosphere(altitude)
         FlightSession.airport = if (!FlightSession.settings.showAirport) null
-        else AirportSight.from(t.position, eye, cam.forward, cam.up, cam.fovDeg.toDouble(), width.toDouble() / height)
+        else AirportSight.from(t.airport, t.position, eye, cam.forward, cam.up, cam.fovDeg.toDouble(), width.toDouble() / height)
 
         val picture = Picture(eye, cam.forward, cam.up, cam.fovDeg.toDouble(), width.toDouble() / height)
         FlightSession.sky = SkySight.from(t.position, t.attitude.rotate(Vec3.X), others, challenge, picture)
@@ -655,8 +669,16 @@ class SceneRenderer : GLSurfaceView.Renderer {
         beam = if (t.crashed) 0f else BEAM * light.lamps * smoothstep(0.8, 1.0, t.gearPosition).toFloat()
         toGl(t.position + t.attitude.rotate(lampAt) - eye).copyInto(beamAt)
         toGl(t.attitude.rotate(Vec3(cos(beamDown), 0.0, sin(beamDown)))).copyInto(beamWay)
-        toGl(Vec3.ZERO - eye).copyInto(fieldAt)
-        flood = if ((APRON - eye).length() < 25000.0) FLOOD * light.lamps else 0f
+        for (p in places) {
+            val a = p.field.airport
+            p.sunk = a.distance(eye.y, eye.x).let { it * it } / (2 * EARTH_RADIUS)
+            p.at = a.place(Vec3(0.0, 0.0, p.sunk)) - eye
+            p.near = (p.field.middle - eye).length() < NEAR_FIELD
+        }
+        val nearest = places.minBy { (it.field.middle - eye).length() }
+        field = nearest.field
+        toGl(nearest.at).copyInto(fieldAt)
+        flood = if ((field.middle - eye).length() < 25000.0) FLOOD * light.lamps else 0f
 
         // The aircraft, and the shadows it throws on itself, before the picture is begun:
         // phones draw in tiles, and going back to one already begun is slow.
@@ -694,7 +716,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
         }
         drawTerrain(eye, altitude - groundUnderEye, reach)
 
-        // 2. Airfield, pulled just in front of the (flat, sea-level) ground it lies on.
+        // 2. Airfields, pulled just in front of the level ground they lie on.
         GLES30.glDepthMask(false)
         GLES30.glEnable(GLES30.GL_POLYGON_OFFSET_FILL)
         GLES30.glPolygonOffset(-2f, -8f)
@@ -703,17 +725,25 @@ class SceneRenderer : GLSurfaceView.Renderer {
         GLES30.glUniform1i(loc(flatProgram, "uClouds"), 0)
         cloudsAt(flatProgram)
         lampsOn(flatProgram)
-        worldModel(Vec3.ZERO - eye, Quat.IDENTITY)
-        setMatrices(flatProgram)
-        airfieldMesh.draw()
+        for (p in places) {
+            val f = p.field
+            val (first, last) = f.airport.numbers
+            fun stand(k: Int) = f.parked[min(k, f.parked.size - 1)].x.toFloat()
+            GLES30.glUniform3f(loc(flatProgram, "uEye"), eye.y.toFloat(), eye.x.toFloat(), f.airport.elevationM.toFloat())
+            GLES30.glUniform2f(loc(flatProgram, "uRunway"), f.airport.lengthM.toFloat(), f.aim.toFloat())
+            GLES30.glUniform2i(loc(flatProgram, "uNumbers"), first, last)
+            GLES30.glUniform4f(loc(flatProgram, "uStands"), stand(0), stand(1), stand(2), stand(3))
+            fieldModel(p)
+            setMatrices(flatProgram)
+            p.surface.draw()
+        }
 
         // 3. The aircraft's shadow on the ground below it.
         val agl = t.heightAboveGroundM
         val sunOnJet = sunThroughClouds(t.position)
         val sunny = sky.sunny
         // With the sun on the horizon there is no shadow worth drawing: it would reach for miles.
-        val nearField = (APRON - eye).length() < 15000.0
-        if (((agl < 300 && !t.crashed) || nearField) && light.sun[1] > 0.08 && sunny > 0.1) {
+        if (((agl < 300 && !t.crashed) || nearest.near) && light.sun[1] > 0.08 && sunny > 0.1) {
             GLES30.glEnable(GLES30.GL_BLEND)
             GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
             if (stencil) {
@@ -725,15 +755,17 @@ class SceneRenderer : GLSurfaceView.Renderer {
             GLES30.glUseProgram(shadowProgram)
             GLES30.glUniformMatrix4fv(loc(shadowProgram, "uViewProj"), 1, false, viewProj, 0)
             GLES30.glUniform3fv(loc(shadowProgram, "uSunDir"), 1, light.sun, 0)
-            if (nearField) {
-                // The buildings' and parked aircraft's, on the airfield, which is flat and at sea level.
-                GLES30.glUniform1f(loc(shadowProgram, "uPlaneY"), (-altitude).toFloat())
-                GLES30.glUniform1f(loc(shadowProgram, "uAlpha"), (0.5 * sunny * (sunThroughClouds(APRON) * 1.25 - 0.25).coerceIn(0.0, 1.0)).toFloat())
-                worldModel(Vec3.ZERO - eye, Quat.IDENTITY)
+            if (nearest.near) {
+                // The buildings' and parked aircraft's, on the airfield, which is level.
+                GLES30.glUniform1f(loc(shadowProgram, "uPlaneY"), (-nearest.at.z).toFloat())
+                GLES30.glUniform1f(loc(shadowProgram, "uAlpha"), (0.5 * sunny * (sunThroughClouds(field.middle) * 1.25 - 0.25).coerceIn(0.0, 1.0)).toFloat())
+                fieldModel(nearest)
                 setMatrices(shadowProgram)
-                buildingsMesh.draw()
-                forParked(eye, cam) { setMatrices(shadowProgram); it.mesh.draw() }
-                // Low traffic goes past beside the runway, over the same flat ground.
+                nearest.buildings.draw()
+                forParked(nearest, eye, cam) { setMatrices(shadowProgram); it.mesh.draw() }
+            }
+            if (nearest.near && field === Field.HOME) {
+                // Low traffic goes past beside the home field's runway, over the same flat ground.
                 val low = others.filter { it.traffic && -it.position.z < 300 && Terrain.height(it.position.y, it.position.x) == 0.0 }
                 forPassing(low, eye, cam) { o, p ->
                     GLES30.glUniform1f(loc(shadowProgram, "uAlpha"), (0.5 * sunny * (1 + o.position.z / 300) * (sunThroughClouds(o.position) * 1.25 - 0.25).coerceIn(0.0, 1.0)).toFloat())
@@ -765,19 +797,24 @@ class SceneRenderer : GLSurfaceView.Renderer {
         GLES30.glUniform1i(loc(litProgram, "uShadow"), 2)
         GLES30.glUniformMatrix4fv(loc(litProgram, "uLight"), 1, false, toLight, 0)
         GLES30.glUniform1f(loc(litProgram, "uShadowTexel"), 0f)
-        // Buildings and trees: 28 km round the airfield; from 90 km off they are under a pixel.
-        val scenery = SCENERY_CENTRE - eye
-        if (scenery.length() < 90000.0 && visible(scenery, sceneryRadius, cam)) {
-            worldModel(Vec3.ZERO - eye, Quat.IDENTITY)
+        // Buildings and trees round each airport; from 90 km off they are under a pixel.
+        for (p in places) {
+            val a = p.field.airport
+            if ((p.middle - eye).length() > 90000.0 || !visible(p.middle - eye, p.radius, cam)) continue
+            worldModel(Vec3(a.north, a.east, 0.0) - eye, Quat.IDENTITY)
             setMatrices(litProgram)
-            sceneryMesh.draw()
-            if (nearField) buildingsMesh.draw()
+            p.country.draw()
+            fieldModel(p)
+            setMatrices(litProgram)
+            p.runwayside.draw()
+            if (p.near) p.buildings.draw()
         }
-        if ((Meshes.SOCK_AT - eye).length() < 5000.0) {
+        val sock = nearest.at + field.airport.turned(Field.SOCK_AT)
+        if (sock.length() < 5000.0) {
             // It streams out level in 15 knots, and hangs down in none.
             val kt = weather.windKt * (1 + 0.6 * weather.turbulence * sin(t.timeS * 1.7) * sin(t.timeS * 0.61))
             val droop = Math.toRadians(80 * (1 - kt / 15).coerceIn(0.03, 1.0))
-            worldModel(Meshes.SOCK_AT - eye, Quat.fromEuler(0.0, -droop, Math.toRadians(weather.windFromDeg + 180 + 4 * weather.turbulence * sin(t.timeS * 2.3))))
+            worldModel(sock, Quat.fromEuler(0.0, -droop, Math.toRadians(weather.windFromDeg + 180 + 4 * weather.turbulence * sin(t.timeS * 2.3))))
             setMatrices(litProgram)
             sockMesh.draw()
         }
@@ -800,7 +837,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
             GLES30.glUniform4f(loc(litProgram, "uSkin"), skin.panelM, skin.sweep, skin.gloss, skin.wear)
             GLES30.glUniform1f(loc(litProgram, "uTwoGreys"), if (skin.twoGreys) 1f else 0f)
         }
-        forParked(eye, cam) { paint(it.skin); setMatrices(litProgram); it.mesh.draw() }
+        forParked(nearest, eye, cam) { paint(it.skin); setMatrices(litProgram); it.mesh.draw() }
         forPassing(others, eye, cam) { _, p ->
             paint(p.skin)
             setMatrices(litProgram)
@@ -883,17 +920,16 @@ class SceneRenderer : GLSurfaceView.Renderer {
             setModel(lampProgram)
             townMesh.draw()
         }
-        val fieldAway = (APRON - eye).length()
-        if (fieldAway < 60000.0) {
-            worldModel(Vec3.ZERO - eye, Quat.IDENTITY)
+        for (p in places) if ((p.field.middle - eye).length() < 60000.0) {
+            fieldModel(p)
             setModel(lampProgram)
             show(0.6 + 0.4 * lit, 30000.0)
-            glideSlopeLamps.draw()
+            p.glideSlope.draw()
             if (lit > 0) {
                 show(lit, 45000.0)
-                fieldLamps.draw()
+                p.lamps.draw()
                 val (flash, green) = NightLights.beaconAt(t.timeS)
-                if (flash > 0) { show(lit * flash, 60000.0); beaconLamps[if (green) 1 else 0].draw() }
+                if (flash > 0) { show(lit * flash, 60000.0); p.beacon[if (green) 1 else 0].draw() }
             }
         }
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)

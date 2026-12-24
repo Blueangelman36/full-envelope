@@ -16,6 +16,7 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.window.OnBackInvokedDispatcher
 import jetsim.physics.Aircraft
+import jetsim.physics.Airport
 import jetsim.physics.FlightSim
 import jetsim.render.SceneRenderer
 import javax.microedition.khronos.egl.EGL10
@@ -36,10 +37,10 @@ class MainActivity : Activity(), HudHost {
         val prefs = getSharedPreferences("settings", MODE_PRIVATE)
         FlightSession.settings = Settings.load(prefs)
         // On a cold start (nothing flown yet, the GL thread not yet running), begin in the
-        // aircraft flown last time.
+        // aircraft flown last time, at the airport chosen last.
         val last = Aircraft.byId(FlightSession.settings.aircraft)
-        if (FlightSession.resetCount == 0 && FlightSession.telemetry.timeS == 0.0 && FlightSession.sim.spec.id != last.id) {
-            FlightSession.sim = FlightSim(last)
+        if (FlightSession.resetCount == 0 && FlightSession.telemetry.timeS == 0.0 && (FlightSession.sim.spec.id != last.id || FlightSession.settings.takeOffFrom != Airport.HOME)) {
+            FlightSession.sim = FlightSim(last).also { it.route = FlightSession.settings.route; it.reset(last.starts.first()) }
             FlightSession.telemetry = FlightSession.sim.telemetry()
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

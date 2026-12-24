@@ -65,6 +65,22 @@ float fnoise(vec2 p) {
 float distanceToRunway(vec2 p) {
     return length(vec2(p.x, p.y - clamp(p.y, 0.0, 3000.0)));
 }
+// The same for a runway that starts at a and runs along way for len metres.
+float distanceAlong(vec2 p, vec2 a, vec2 way, float len) {
+    vec2 q = p - a;
+    return length(q - way * clamp(dot(q, way), 0.0, len));
+}
+// The other airports, jetsim.physics.Airport: by the lake, and the strip in the mountains.
+float distanceToLake(vec2 p) { return distanceAlong(p, vec2(1818.0, -25208.0), vec2(0.98480775, 0.17364818), 2400.0); }
+float distanceToStrip(vec2 p) { return distanceAlong(p, vec2(8370.0, 53239.0), vec2(0.17364818, -0.98480775), 1500.0); }
+float levelled(float h, float level, float wide, float slope, float s, float d) {
+    float r = max(wide, 1.5 * s);
+    return mix(level, h, smoothstep(r, r + slope, d));
+}
+// How far from the nearest runway, for what must keep clear of one: Terrain.clearing.
+float clearing(vec2 p) {
+    return min(distanceToRunway(p), min(distanceToLake(p), distanceToStrip(p) * 2.2));
+}
 float mountainRegion(vec2 p, float d) {
     float anchor = 1.0 - smoothstep(15000.0, 45000.0, length(p - vec2(25000.0, 55000.0)));
     float random = smoothstep(0.52, 0.78, vnoise(p / 38000.0 + vec2(5.2, 1.3)));
@@ -106,7 +122,10 @@ float terrainHeight(vec2 p, float s) {
         mtn = mreg * mreg * (500.0 + 3000.0 * ridge * ridge);
     }
     float lake = lakeMask(p) * (1.0 - mreg);
-    return flatK * (land + mtn) * (1.0 - lake);
+    float h = flatK * (land + mtn) * (1.0 - lake);
+    h = levelled(h, 44.0, 1300.0, 1000.0, s, distanceToLake(p));
+    h = levelled(h, 1183.0, 500.0, 1100.0, s, distanceToStrip(p));
+    return h;
 }
 """
 
@@ -199,6 +218,7 @@ uniform vec4 uBeam; // the landing lights, from the camera, and how strong they 
 uniform vec3 uBeamWay;
 uniform vec4 uField; // the runway's start, from the camera, and how strong its floodlights are
 uniform vec2 uFieldWay; // east and north, for a metre along the runway
+uniform vec3 uMasts; // how far along it the three masts stand: Field.masts
 vec3 lampLight(vec3 rel, vec3 n) {
     vec3 sum = vec3(0.0);
     if (uBeam.w > 0.0) {
@@ -211,10 +231,10 @@ vec3 lampLight(vec3 rel, vec3 n) {
     if (uField.w > 0.0) {
         vec3 d = rel - uField.xyz;
         vec2 en = vec2(d.x, -d.z);
-        // Metres along the runway and to the right of it. The masts are Meshes.MASTS.
+        // Metres along the runway and to the right of it.
         vec2 q = vec2(dot(en, uFieldWay), en.x * uFieldWay.y - en.y * uFieldWay.x);
         float east = q.y - 116.0;
-        vec3 along = q.x - vec3(660.0, 880.0, 1140.0);
+        vec3 along = q.x - uMasts;
         vec3 pools = exp(-(along * along + east * east * 1.6) / 4200.0);
         sum += vec3(1.0, 0.86, 0.62) * (uField.w * (pools.x + pools.y + pools.z) * (1.0 - smoothstep(9.0, 24.0, d.y)));
     }
@@ -374,6 +394,7 @@ void main() {
     vec3 n = normalize(vNormal);
     float slope = 1.0 - n.y;
     float dRun = distanceToRunway(vWorld);
+    float dAir = clearing(vWorld);
     float mreg = vMountain;
     vec2 land = vWorld;
     float lake = lakeMask(vWorld) * (1.0 - mreg) * smoothstep(5000.0, 6500.0, dRun);
@@ -449,22 +470,23 @@ void main() {
     treeK = max(treeK, woodK);
 
     // The airfield itself is mown grass: no crops, hedges or trees by the runway.
-    if (dRun < 1000.0) {
+    if (dAir < 1000.0) {
         vec3 grass = vec3(0.32, 0.41, 0.21) * (0.90 + 0.20 * tnoise(land / 60.0).x);
         // Mown up and down the runway in strips, each lying the other way from the last.
-        float strip = smoothstep(-0.25, 0.25, sin(vWorld.x * 0.2243995));
+        vec2 right = dRun < 20000.0 ? vec2(1.0, 0.0) : vWorld.y < 0.0 ? vec2(0.17364818, -0.98480775) : vec2(-0.98480775, -0.17364818);
+        float strip = smoothstep(-0.25, 0.25, sin(dot(vWorld, right) * 0.2243995));
         grass *= 1.0 + 0.075 * (strip - 0.5) * (1.0 - smoothstep(4.0, 12.0, px));
         // Drier in places, and worn along the edges of the tarmac.
         float dry = smoothstep(0.55, 0.85, 0.6 * tnoise(land / 140.0).y + 0.4 * tnoise(land / 33.0).z);
         grass = mix(grass, vec3(0.45, 0.44, 0.27), 0.45 * dry);
-        float away = smoothstep(550.0, 1000.0, dRun);
+        float away = smoothstep(550.0, 1000.0, dAir);
         col = mix(grass, col, away);
         treeK *= away;
     }
 
     // No road crosses the airfield (which repeats with the pattern).
     vec2 q = mod(p + 24000.0, 48000.0) - 24000.0;
-    bool airfield = abs(q.x) < 900.0 && q.y > -3400.0 && q.y < 400.0;
+    bool airfield = (abs(q.x) < 900.0 && q.y > -3400.0 && q.y < 400.0) || (dRun > 20000.0 && dAir < 700.0);
     if (!airfield) {
         road *= (1.0 - mreg) * (1.0 - smoothstep(0.3, 0.5, lake));
         col = mix(col, vec3(0.40, 0.39, 0.36), road);
@@ -476,7 +498,7 @@ void main() {
         vec2 cross2 = floor(w / 2400.0 + 0.5);
         vec2 out2 = w - cross2 * 2400.0;
         float pick = fhash(mod(cross2, 20.0) + 61.0);
-        if (pick < 0.4 && mreg < 0.15 && lake < 0.1 && dRun > 1500.0 && px < 160.0 && dot(out2, out2) < 193600.0) {
+        if (pick < 0.4 && mreg < 0.15 && lake < 0.1 && dAir > 1500.0 && px < 160.0 && dot(out2, out2) < 193600.0) {
             float size = 150.0 + 170.0 * fract(pick * 25.0);
             float town = 1.0 - smoothstep(size - 6.0 - px, size + px, length(out2) + 200.0 * (tnoise(land / 150.0).x - 0.5));
             // A plot every 32 m, with a house on most and trees on the rest, and a lane every third.
@@ -524,7 +546,8 @@ void main() {
         float m6 = tnoise(land / 600.0).w;
         vec3 meadow = vec3(0.42, 0.44, 0.28) * (0.9 + 0.2 * m6);
         vec3 wild = mix(wood, meadow, smoothstep(1400.0, 1900.0, vHeight + 250.0 * m6));
-        float high = smoothstep(0.15, 0.45, mreg);
+        // Not on the grass round the strip.
+        float high = smoothstep(0.15, 0.45, mreg) * smoothstep(450.0, 850.0, dAir);
         col = mix(col, wild, high);
         treeK = mix(treeK, 1.0 - smoothstep(1400.0, 1900.0, vHeight + 250.0 * m6), high);
         // Gullies and spurs too small for the grid, as slopes for the light to fall on. Each
@@ -621,15 +644,16 @@ layout(location = 1) in vec2 aLocal;
 layout(location = 2) in float aKind;
 uniform mat4 uMvp;
 uniform mat4 uModel;
+uniform vec3 uEye; // the camera, east and north, and how high the field is
 out vec2 vLocal;
 out vec2 vWorld;
 out vec3 vRel;
 flat out float vKind;
 void main() {
     vLocal = aLocal;
-    vWorld = aPos.yx;
     vKind = aKind;
     vRel = (uModel * vec4(aPos, 1.0)).xyz;
+    vWorld = uEye.xy + vec2(vRel.x, -vRel.z);
     gl_Position = uMvp * vec4(aPos, 1.0);
 }
 """
@@ -640,19 +664,31 @@ in vec2 vWorld;
 in vec3 vRel;
 flat in float vKind;
 out vec4 frag;
-// The runway's number as a pilot landing on it reads it: q in metres from the middle of the
-// two figures, right and up. Each is 5 m wide and 16 m tall, in strokes 1.2 m thick.
+uniform vec3 uEye;
+uniform vec2 uRunway; // its length, and how far in the aiming points are
+uniform ivec2 uNumbers; // painted at its start and at its far end
+uniform vec4 uStands; // how far along the parking places are
 bool bar(vec2 q, float x0, float x1, float y0, float y1) {
     return q.x > x0 && q.x < x1 && q.y > y0 && q.y < y1;
 }
-bool number(vec2 q, bool south) {
+// The strokes of a figure, as on a pocket calculator: top, upper right, lower right, bottom,
+// lower left, upper left, middle.
+const int STROKES[10] = int[10](63, 0, 91, 79, 102, 109, 125, 7, 127, 111);
+// The runway's number as a pilot landing on it reads it: q in metres from the middle of the
+// two figures, right and up. Each is 5 m wide and 16 m tall, in strokes 1.2 m thick.
+bool number(vec2 q, int n) {
     bool left = q.x < 0.0;
     vec2 f = vec2(q.x + (left ? 6.5 : -1.5), q.y + 8.0);
-    if (!south && left) return bar(f, 1.9, 3.1, 0.0, 16.0); // the 1 of 18
-    if (bar(f, 0.0, 5.0, 0.0, 1.6) || bar(f, 0.0, 5.0, 7.2, 8.8) || bar(f, 0.0, 5.0, 14.4, 16.0)) return true;
-    if (bar(f, 3.8, 5.0, 0.0, 8.8)) return true;
-    if (bar(f, 3.8, 5.0, 8.8, 16.0)) return left || !south; // 3 and 8, not 6
-    return bar(f, 0.0, 1.2, 0.0, 16.0) && !left; // 6 and 8, not 3
+    int figure = left ? n / 10 : n % 10;
+    if (figure == 1) return bar(f, 1.9, 3.1, 0.0, 16.0);
+    int k = STROKES[figure];
+    if ((k & 1) != 0 && bar(f, 0.0, 5.0, 14.4, 16.0)) return true;
+    if ((k & 2) != 0 && bar(f, 3.8, 5.0, 7.2, 16.0)) return true;
+    if ((k & 4) != 0 && bar(f, 3.8, 5.0, 0.0, 8.8)) return true;
+    if ((k & 8) != 0 && bar(f, 0.0, 5.0, 0.0, 1.6)) return true;
+    if ((k & 16) != 0 && bar(f, 0.0, 1.2, 0.0, 8.8)) return true;
+    if ((k & 32) != 0 && bar(f, 0.0, 1.2, 7.2, 16.0)) return true;
+    return (k & 64) != 0 && bar(f, 0.0, 5.0, 7.2, 8.8);
 }
 void main() {
     float x = vLocal.x;
@@ -672,33 +708,37 @@ void main() {
         col = vec3(0.50, 0.50, 0.48) * grain;
         vec2 g = abs(fract(vLocal / 7.5 + 0.5) - 0.5) * 7.5;
         if (min(g.x, g.y) < 0.1 && dist < 600.0) col *= 0.82;
-        // Lines to follow in to the parking places (Meshes.PARKED).
-        float d = min(min(abs(x - 760.0), abs(x - 786.0)), min(abs(x - 812.0), abs(x - 950.0)));
+        // Lines to follow in to the parking places (Field.parked).
+        vec4 to = abs(x - uStands);
+        float d = min(min(to.x, to.y), min(to.z, to.w));
         if (d < 0.18 && y < 133.0) col = vec3(0.80, 0.64, 0.12);
         col *= 1.0 - 0.15 * smoothstep(0.6, 0.8, fnoise(vLocal / 14.0));
     } else {
+        // From the far end, for whoever lands the other way: the same paint.
+        float end = uRunway.x - x;
+        float aim = uRunway.y;
         // Laid in lanes, some newer and darker than others.
         col = vec3(0.21, 0.21, 0.22) * grain * (0.90 + 0.20 * fhash(vec2(floor((y + 22.5) / 7.5), floor((x + 60.0) / 520.0))));
         if (dist < 900.0 && abs(fract((y + 22.5) / 7.5 + 0.5) - 0.5) * 7.5 < 0.06) col *= 0.75;
         // Rubber from touchdowns at both ends.
         float tyre = (smoothstep(250.0, 400.0, x) * (1.0 - smoothstep(700.0, 1000.0, x))
-            + smoothstep(2000.0, 2300.0, x) * (1.0 - smoothstep(2600.0, 2750.0, x)))
+            + smoothstep(250.0, 400.0, end) * (1.0 - smoothstep(700.0, 1000.0, end)))
             * (1.0 - smoothstep(4.0, 9.0, ay));
         col *= 1.0 - 0.35 * tyre * (0.7 + 0.6 * fnoise(vLocal * vec2(0.05, 1.5)));
         bool white = false;
-        if (ay < 0.45 && mod(x, 60.0) < 30.0 && x > 120.0 && x < 2880.0) white = true;
+        if (ay < 0.45 && mod(x, 60.0) < 30.0 && x > 120.0 && end > 120.0) white = true;
         if (ay > 21.3 && ay < 22.2) white = true;
-        if ((x > 6.0 && x < 54.0) || (x > 2946.0 && x < 2994.0)) {
+        if ((x > 6.0 && x < 54.0) || (end > 6.0 && end < 54.0)) {
             if (ay < 18.0 && mod(y + 18.0, 3.0) < 1.8) white = true;
         }
-        if (((x > 400.0 && x < 460.0) || (x > 2540.0 && x < 2600.0)) && ay > 5.0 && ay < 9.5) white = true;
-        if (((x > 150.0 && x < 172.0) || (x > 2828.0 && x < 2850.0)) && ay > 5.0 && ay < 8.0) white = true;
-        if (abs(x - 78.0) < 9.0 && number(vec2(y, x - 78.0), true)) white = true;
-        if (abs(x - 2922.0) < 9.0 && number(vec2(-y, 2922.0 - x), false)) white = true;
-        if (x < 0.0 || x > 3000.0) col = vec3(0.33, 0.33, 0.32) * grain;
+        if (((x > aim && x < aim + 60.0) || (end > aim && end < aim + 60.0)) && ay > 5.0 && ay < 9.5) white = true;
+        if (((x > 150.0 && x < 172.0) || (end > 150.0 && end < 172.0)) && ay > 5.0 && ay < 8.0) white = true;
+        if (abs(x - 78.0) < 9.0 && number(vec2(y, x - 78.0), uNumbers.x)) white = true;
+        if (abs(end - 78.0) < 9.0 && number(vec2(-y, end - 78.0), uNumbers.y)) white = true;
+        if (x < 0.0 || end < 0.0) col = vec3(0.33, 0.33, 0.32) * grain;
         if (white) col = vec3(0.86) * grain * (0.9 + 0.1 * fnoise(vLocal * 0.7));
     }
-    col *= 0.48 * uSkyLight + 0.72 * uSunCol * uSunDir.y * sunThroughClouds(vWorld, 0.0) + lampLight(vRel, vec3(0.0, 1.0, 0.0));
+    col *= 0.48 * uSkyLight + 0.72 * uSunCol * uSunDir.y * sunThroughClouds(vWorld, uEye.z) + lampLight(vRel, vec3(0.0, 1.0, 0.0));
     frag = vec4(film(applyFog(col, vRel)), 1.0);
 }
 """

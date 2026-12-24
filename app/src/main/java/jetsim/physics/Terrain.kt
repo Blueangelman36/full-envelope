@@ -8,9 +8,10 @@ import kotlin.math.hypot
  * The height of the ground anywhere in the world, in metres above sea level. Its inputs
  * are metres east and north of the runway's south end.
  *
- * The world: flat within 5 km of the runway, rolling farmland hills (up to about 350 m)
+ * The world: flat within 5 km of the home field's runway, rolling farmland hills (up to about 350 m)
  * beyond, lakes at sea level, and mountain country (up to about 3,300 m) from 30 km out.
- * There is always a mountain range 40–90 km north-east of the airfield.
+ * There is always a mountain range 40–90 km north-east of the airfield. Round the other airports
+ * ([Airport]) the land is levelled at the runway's height.
  *
  * **This function exists twice**: here, for the flight model, and as GLSL in
  * `render/Shaders.kt` (TERRAIN_GLSL), for drawing. The two must match number for number,
@@ -25,10 +26,30 @@ object Terrain {
     /** No ground anywhere is higher than this; above it, contact checks are skipped. */
     const val MAX_HEIGHT_M = 4000.0
 
-    /** Where the runway is: a segment from (0, 0) to (0, 3000) in (east, north). */
+    /** Where the home field's runway is: a segment from (0, 0) to (0, 3000) in (east, north). */
     private const val RUNWAY_END_NORTH = 3000.0
 
     fun height(east: Double, north: Double, spacing: Double = 0.0): Double {
+        var h = land(east, north, spacing)
+        if (h == 0.0 && distanceToRunway(east, north) <= Airport.HOME.flatM) return 0.0
+        for (a in LEVELLED) {
+            // A coarse grid needs a wider level, or its triangles would cut through the runway.
+            val flat = maxOf(a.flatM, 1.5 * spacing)
+            h = a.elevationM + (h - a.elevationM) * smoothstep(flat, flat + a.blendM - a.flatM, a.distance(east, north))
+        }
+        return h
+    }
+
+    private val LEVELLED = Airport.entries - Airport.HOME
+
+    /** How far from the nearest runway, for what must keep clear of one: the mountain strip's clearing is narrower, so it counts for more. */
+    fun clearing(east: Double, north: Double): Double =
+        minOf(distanceToRunway(east, north), Airport.LAKE.distance(east, north), Airport.STRIP.distance(east, north) * NARROW)
+
+    const val NARROW = 2.2
+
+    /** The height before any airport but the home field was built. */
+    private fun land(east: Double, north: Double, spacing: Double): Double {
         val d = distanceToRunway(east, north)
         val flat = smoothstep(5000.0, 14000.0, d)
         if (flat <= 0.0) return 0.0
@@ -77,6 +98,7 @@ object Terrain {
     fun lakeMask(east: Double, north: Double): Double =
         smoothstep(0.75, 0.79, noise(east / 4800.0 + 41.3, north / 4800.0 + 17.9))
 
+    /** From the home field's runway, which the whole country is laid out round. */
     fun distanceToRunway(east: Double, north: Double): Double =
         hypot(east, north - north.coerceIn(0.0, RUNWAY_END_NORTH))
 

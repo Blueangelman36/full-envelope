@@ -1,5 +1,6 @@
 package jetsim.render
 
+import jetsim.physics.Airport
 import jetsim.physics.Quat
 import jetsim.physics.Vec3
 import org.junit.Assert.assertEquals
@@ -12,9 +13,9 @@ import org.junit.Test
 class AirportSightTest {
     private val up = Vec3(0.0, 0.0, -1.0)
 
-    private fun look(from: Vec3, headingDeg: Double, pitchDeg: Double = 0.0): AirportSight {
+    private fun look(from: Vec3, headingDeg: Double, pitchDeg: Double = 0.0, at: Airport = Airport.HOME): AirportSight {
         val q = Quat.fromEuler(0.0, Math.toRadians(pitchDeg), Math.toRadians(headingDeg))
-        return AirportSight.from(from, from, q.rotate(Vec3.X), q.rotate(up), 50.0, 2.0)
+        return AirportSight.from(at, from, from, q.rotate(Vec3.X), q.rotate(up), 50.0, 2.0)
     }
 
     @Test
@@ -28,6 +29,17 @@ class AirportSightTest {
         assertTrue("the far end is higher in the picture", c[3] > c[1])
         assertTrue("left edge left, right edge right", c[0] < 0 && c[6] > 0)
         assertEquals("evenly about the middle", -c[0], c[6], 1e-4f)
+    }
+
+    /** On final at every airport the picture of the runway is the same, but for its length. */
+    @Test
+    fun itWorksAtEveryAirport() {
+        val home = look(Vec3(-9000.0, 0.0, -470.0), 0.0).corners!!
+        for (a in Airport.entries) {
+            val s = look(a.place(Vec3(-9000.0, 0.0, -470.0)), a.headingDeg, at = a)
+            assertEquals(a.label, 9000.0 + a.lengthM / 2, s.distanceM, 1.0)
+            for (i in listOf(0, 1, 6, 7)) assertEquals("${a.label}: corner $i", home[i], s.corners!![i], 1e-4f)
+        }
     }
 
     @Test

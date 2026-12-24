@@ -1,5 +1,6 @@
 package jetsim.render
 
+import jetsim.physics.Airport
 import jetsim.physics.Terrain
 import jetsim.physics.Vec3
 import kotlin.math.abs
@@ -7,14 +8,14 @@ import kotlin.math.floor
 import kotlin.math.hypot
 
 /**
- * The villages near the airfield, as houses that stand up. The ground shader paints a village at
+ * The villages near the airports, as houses that stand up. The ground shader paints a village at
  * four in ten of the places where two country roads cross, all over the world (TERRAIN_FS); this
  * works out the same ones with the same arithmetic, number for number, and puts a house on each
  * painted roof, beside its painted shadow. Change both together. `SceneryTest` checks the numbers
  * they share.
  */
 internal object Villages {
-    /** Villages within this of the runway get houses that stand up; from farther out the painted ones do. */
+    /** Villages within this of a runway get houses that stand up; from farther out the painted ones do. */
     private const val REACH_M = 7000.0
     const val ROADS_M = 2400.0
     const val PLOT_M = 32.0
@@ -64,17 +65,20 @@ internal object Villages {
         val run = Terrain.distanceToRunway(east, -south)
         val hills = Terrain.mountainRegion(east, -south)
         val shore = ((run - 5000) / 1500).coerceIn(0.0, 1.0).let { it * it * (3 - 2 * it) }
-        if (run <= 1500 || hills >= 0.15 || Terrain.lakeMask(east, -south) * (1 - hills) * shore >= 0.1) return false
+        if (Terrain.clearing(east, -south) <= 1500 || hills >= 0.15 || Terrain.lakeMask(east, -south) * (1 - hills) * shore >= 0.1) return false
         return !(abs(east) < 900 && south > -3400 && south < 400)
     }
 
-    /** The houses of every village in reach, one list a village. */
-    fun near(): List<List<House>> {
+    /** The houses of every village in reach of [airport], one list a village. */
+    fun near(airport: Airport): List<List<House>> {
         val out = ArrayList<List<House>>()
-        for (cx in -5..5) for (cy in -5..5) {
+        // The crossing of the straight pattern of roads that the airport is nearest.
+        val mx = floor(airport.east / ROADS_M + 0.5).toInt()
+        val my = floor(-airport.north / ROADS_M + 0.5).toInt()
+        for (cx in mx - 5..mx + 5) for (cy in my - 5..my + 5) {
             val pick = hash(Math.floorMod(cx, 20) + 61.0, Math.floorMod(cy, 20) + 61.0)
             val (e, s) = unbend(cx * ROADS_M, cy * ROADS_M)
-            if (pick >= SHARE || Terrain.distanceToRunway(e, -s) > REACH_M) continue
+            if (pick >= SHARE || airport.distance(e, -s) > REACH_M) continue
             val size = 150.0 + 170.0 * (pick * 25.0).let { it - floor(it) }
             val houses = ArrayList<House>()
             for (i in -14..13) for (j in -14..13) {
@@ -105,9 +109,9 @@ internal object Villages {
 
     private val glass = floatArrayOf(0.14f, 0.17f, 0.19f, -2f)
 
-    /** Adds them all to [m], standing on the ground ([groundZ] of north and east). */
-    fun build(m: MeshBuilder, groundZ: (Double, Double) -> Double) {
-        for (village in near()) {
+    /** Adds them all to [m], measured from [airport]'s place, standing on the ground ([groundZ] of north and east). */
+    fun build(m: MeshBuilder, airport: Airport, groundZ: (Double, Double) -> Double) {
+        for (village in near(airport)) {
             for (h in village) {
                 val base = groundZ(h.north, h.east) + 1.0
                 val wall = 4.0 + 1.8 * h.h1
@@ -116,7 +120,7 @@ internal object Villages {
                 val roof = tiles[if (kind < 0.5) 0 else if (kind < 0.8) 1 else 2]
                 val c = walls[(h.h1 * 1000).toInt() % walls.size]
                 val n = h.halfNorth; val e = h.halfEast
-                fun p(dn: Double, de: Double, z: Double) = Vec3(h.north + dn, h.east + de, z)
+                fun p(dn: Double, de: Double, z: Double) = Vec3(h.north - airport.north + dn, h.east - airport.east + de, z)
                 // Walls, then a ridge along the longer side.
                 m.quad(p(-n, -e, base), p(n, -e, base), p(n, -e, top), p(-n, -e, top), c)
                 m.quad(p(n, e, base), p(-n, e, base), p(-n, e, top), p(n, e, top), c)

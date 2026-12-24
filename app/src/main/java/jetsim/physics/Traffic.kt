@@ -12,7 +12,7 @@ import kotlin.random.Random
 /** Where the user wants other aircraft. The names are saved in settings: never rename one. */
 enum class TrafficMode(val label: String) {
     OFF("off"),
-    AIRPORT("near the airport"),
+    AIRPORT("near the home field"),
     AROUND("around you"),
 }
 

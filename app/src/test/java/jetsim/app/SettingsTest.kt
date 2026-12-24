@@ -1,6 +1,7 @@
 package jetsim.app
 
 import android.content.SharedPreferences
+import jetsim.physics.Airport
 import jetsim.physics.Weather
 import jetsim.physics.WeatherKind
 import jetsim.render.TimeOfDay
@@ -29,7 +30,7 @@ class SettingsTest {
     fun whatIsSavedComesBack() {
         for (kind in WeatherKind.entries) {
             val kept = HashMap<String, Any?>()
-            val s = Settings(hour = 17.5, weather = kind.weather, surpriseFailure = true)
+            val s = Settings(hour = 17.5, weather = kind.weather, surpriseFailure = true, takeOffFrom = Airport.LAKE, landAt = Airport.STRIP)
             s.save(prefs(kept))
             val back = Settings.load(prefs(kept))
             assertEquals(s, back)

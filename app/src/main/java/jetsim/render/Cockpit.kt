@@ -1016,9 +1016,9 @@ internal object Cockpits {
     private val SIDES = doubleArrayOf(-1.0, 1.0)
     private val POINTS = arrayOf("N", "3", "6", "E", "12", "15", "S", "21", "24", "W", "30", "33")
 
-    /** Which way the airfield is from the nose, radians clockwise, and how far, metres. */
+    /** Which way the airport to land at is from the nose, radians clockwise, and how far, metres. */
     private fun home(t: Telemetry): Pair<Double, Double> {
-        val way = AirportSight.CENTRE - t.position
+        val way = t.airport.centre - t.position
         return atan2(way.y, way.x) - Math.toRadians(t.headingDeg) to hypot(way.x, way.y)
     }
 
@@ -1094,9 +1094,9 @@ internal object Cockpits {
         pen.at(g.u, v0)
         pen.lift = 0.006
         pen.ring(rose * 0.40, rose * 0.415, faint)
-        // The runway, north and south, where it is on the map.
+        // The runway, lying the way it runs, where it is on the map.
         val out = rose * 0.80 * min(nm / range, 1.0)
-        pen.at(g.u + out * sin(turn), v0 - out * cos(turn), -Math.toRadians(t.headingDeg))
+        pen.at(g.u + out * sin(turn), v0 - out * cos(turn), Math.toRadians(t.airport.headingDeg - t.headingDeg))
         pen.lift = 0.009
         pen.rect(-r * 0.03, -r * 0.09, r * 0.03, r * 0.09, green)
         pen.at(g.u, g.v)
@@ -1104,7 +1104,7 @@ internal object Cockpits {
         pen.rect(-r * 0.20, -r * 0.98, r * 0.20, -r * 0.80, screen)
         pen.lift = 0.0095
         pen.text("%03d".figures(t.headingDeg.roundToInt() % 360), 0.0, -r * 0.88, h, white)
-        pen.text("HOME", -r * 0.94, -r * 0.88, h * 0.8, cyan, -1)
+        pen.text(t.airport.short, -r * 0.94, -r * 0.88, h * 0.8, cyan, -1)
         pen.text((if (nm < 100) "%.1f" else "%.0f").figures(nm), -r * 0.94, -r * 0.70, h, cyan, -1)
         pen.text("RNG", r * 0.94, -r * 0.88, h * 0.8, faint, 1)
         pen.text(range.toString(), r * 0.94, -r * 0.70, h, white, 1)

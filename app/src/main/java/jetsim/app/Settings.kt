@@ -1,6 +1,8 @@
 package jetsim.app
 
 import android.content.SharedPreferences
+import jetsim.physics.Airport
+import jetsim.physics.Route
 import jetsim.physics.TrafficMode
 import jetsim.physics.Weather
 import jetsim.physics.WeatherKind
@@ -48,9 +50,14 @@ data class Settings(
     val traffic: TrafficMode = TrafficMode.OFF,
     /** One thing goes wrong on every flight, and which isn't said beforehand ([jetsim.physics.Surprise]). */
     val surpriseFailure: Boolean = false,
+    /** Where flights take off, and the airport to land at. */
+    val takeOffFrom: Airport = Airport.HOME,
+    val landAt: Airport = Airport.HOME,
     /** The aircraft flown last ([jetsim.physics.AircraftSpec.id]); an unknown id means the fighter. */
     val aircraft: String = "asf",
 ) {
+    val route get() = Route(takeOffFrom, landAt)
+
     fun save(prefs: SharedPreferences) {
         prefs.edit()
             // The first two keys predate this class; they keep their names so nothing is lost.
@@ -73,6 +80,8 @@ data class Settings(
             .putBoolean("checkForUpdates", checkForUpdates)
             .putString("traffic", traffic.name)
             .putBoolean("surpriseFailure", surpriseFailure)
+            .putString("takeOffFrom", takeOffFrom.name)
+            .putString("landAt", landAt.name)
             .putString("aircraft", aircraft)
             .apply()
     }
@@ -111,6 +120,8 @@ data class Settings(
                 checkForUpdates = prefs.getBoolean("checkForUpdates", d.checkForUpdates),
                 traffic = enumOr(prefs.getString("traffic", null), d.traffic),
                 surpriseFailure = prefs.getBoolean("surpriseFailure", d.surpriseFailure),
+                takeOffFrom = enumOr(prefs.getString("takeOffFrom", null), d.takeOffFrom),
+                landAt = enumOr(prefs.getString("landAt", null), d.landAt),
                 aircraft = prefs.getString("aircraft", null) ?: d.aircraft,
             )
         }

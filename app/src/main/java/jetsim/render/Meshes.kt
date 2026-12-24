@@ -1,5 +1,6 @@
 package jetsim.render
 
+import jetsim.physics.Airport
 import jetsim.physics.FlightSim
 import jetsim.physics.Terrain
 import jetsim.physics.Vec3
@@ -235,17 +236,11 @@ object Meshes {
     /** Ground height under a north/east point, as a z (down) coordinate. */
     private fun groundZ(north: Double, east: Double) = -Terrain.height(east, north)
 
-    /** Aircraft standing on the apron: which, and where (metres north and east). They face the runway. */
-    val PARKED = listOf(Triple("asf", 760.0, 124.0), Triple("asf", 786.0, 124.0), Triple("asf", 812.0, 124.0), Triple("m3r", 950.0, 124.5))
-
-    /** How far along the runway the apron's floodlights stand; LAMPS_GLSL has the numbers too. */
-    val MASTS = listOf(660.0, 880.0, 1140.0)
-
     /**
-     * The airfield's buildings and what stands about on its apron, in the world frame (x north,
-     * y east, z down). All on the flat ground round the runway, so they can throw shadows on it.
+     * An airport's buildings and what stands about on its apron, in the airport's own frame.
+     * All on the level ground round the runway, so they can throw shadows on it.
      */
-    fun buildings(): FloatArray {
+    fun buildings(field: Field): FloatArray {
         val m = MeshBuilder()
         val wall = rgb(0.62f, 0.60f, 0.55f)
         val roof = rgb(0.46f, 0.49f, 0.52f, 0.30f)
@@ -253,14 +248,12 @@ object Meshes {
         val dark = rgb(0.10f, 0.11f, 0.12f)
         val concrete = rgb(0.58f, 0.58f, 0.55f)
         val white = rgb(0.84f, 0.84f, 0.82f, 0.2f)
-        val yellow = rgb(0.82f, 0.62f, 0.10f, 0.2f)
         val glass = rgb(0.16f, 0.24f, 0.29f, 0.9f)
         val window = rgb(0.16f, 0.24f, 0.29f, -2f)
         val light = rgb(1.0f, 0.96f, 0.82f, -1f)
 
         // Hangars: straight walls under an arched roof, with sliding doors towards the apron.
-        for (i in 0 until 4) {
-            val x = 700.0 + i * 120.0
+        for ((i, x) in field.hangars.withIndex()) {
             val front = 140.0
             val back = 200.0
             m.box(Vec3(x, 170.0, -4.5), Vec3(44.0, 30.0, 4.5), wall)
@@ -282,20 +275,26 @@ object Meshes {
             if (i == 1) m.box(Vec3(x + 4.5, front - 0.75, -4.4), Vec3(8.6, 0.2, 4.4), dark)   // one stands open
         }
         // Control tower.
-        m.box(Vec3(1400.0, 130.0, -14.0), Vec3(4.0, 4.0, 14.0), concrete)
-        m.box(Vec3(1400.0, 130.0, -27.3), Vec3(7.2, 7.2, 0.4), concrete.shade(0.8f))
-        m.box(Vec3(1400.0, 130.0, -30.0), Vec3(6.0, 6.0, 2.5), glass)
-        for (sx in listOf(-1, 1)) for (sy in listOf(-1, 1)) m.box(Vec3(1400.0 + 6.0 * sx, 130.0 + 6.0 * sy, -30.0), Vec3(0.2, 0.2, 2.6), white)
-        m.box(Vec3(1400.0, 130.0, -32.8), Vec3(6.6, 6.6, 0.3), roof)
+        val foot = field.tower
+        val up = field.towerM
+        fun over(z: Double) = foot + Vec3(0.0, 0.0, -up - z)
+        m.box(foot + Vec3(0.0, 0.0, -up / 2), Vec3(4.0, 4.0, up / 2), concrete)
+        m.box(over(-0.7), Vec3(7.2, 7.2, 0.4), concrete.shade(0.8f))
+        m.box(over(2.0), Vec3(6.0, 6.0, 2.5), glass)
+        for (sx in listOf(-1, 1)) for (sy in listOf(-1, 1)) m.box(over(2.0) + Vec3(6.0 * sx, 6.0 * sy, 0.0), Vec3(0.2, 0.2, 2.6), white)
+        m.box(over(4.8), Vec3(6.6, 6.6, 0.3), roof)
         // Terminal: two rows of windows, a canopy over the doors, plant on the roof.
-        m.box(Vec3(1250.0, 175.0, -5.0), Vec3(80.0, 25.0, 5.0), concrete)
-        for (z in listOf(-2.6, -7.2)) m.box(Vec3(1250.0, 149.95, z), Vec3(76.0, 0.15, 1.3), window)
-        for (k in 0..19) m.box(Vec3(1174.0 + 8.0 * k, 149.85, -4.9), Vec3(0.25, 0.25, 4.9), white)
-        m.box(Vec3(1250.0, 146.0, -4.8), Vec3(16.0, 4.0, 0.25), white)
-        m.box(Vec3(1250.0, 175.0, -10.3), Vec3(81.0, 26.0, 0.3), roof)
-        for (k in 0..3) m.box(Vec3(1200.0 + 32.0 * k, 180.0, -11.8), Vec3(5.0, 3.5, 1.3), wall.shade(0.8f))
+        val (at, half) = field.terminal
+        if (half > 0) {
+            m.box(Vec3(at, 175.0, -5.0), Vec3(half, 25.0, 5.0), concrete)
+            for (z in listOf(-2.6, -7.2)) m.box(Vec3(at, 149.95, z), Vec3(half - 4, 0.15, 1.3), window)
+            for (k in 0 until (half / 4).toInt()) m.box(Vec3(at - half + 4 + 8.0 * k, 149.85, -4.9), Vec3(0.25, 0.25, 4.9), white)
+            m.box(Vec3(at, 146.0, -4.8), Vec3(16.0, 4.0, 0.25), white)
+            m.box(Vec3(at, 175.0, -10.3), Vec3(half + 1, 26.0, 0.3), roof)
+            for (k in 0 until (half / 20).toInt()) m.box(Vec3(at - 0.625 * half + 32.0 * k, 180.0, -11.8), Vec3(5.0, 3.5, 1.3), wall.shade(0.8f))
+        }
         // Fuel tanks in their bund, and what goes round the apron.
-        for (k in 0 until 3) {
+        for (k in 0 until field.tanks) {
             val c = Vec3(600.0 - k * 30.0, 260.0, 0.0)
             m.cylinder(c, c + Vec3(0.0, 0.0, -9.0), 9.0, white, 20)
             m.cylinder(c + Vec3(0.0, 0.0, -9.0), c + Vec3(0.0, 0.0, -9.6), 7.0, white.shade(0.9f), 20)
@@ -306,21 +305,15 @@ object Meshes {
             if (tank) m.cylinder(Vec3(x - 4.0, y, -1.9), Vec3(x + 2.0, y, -1.9), 1.15, white, 12) else m.box(Vec3(x - 1.0, y, -1.5), Vec3(3.0, 1.2, 0.9), body)
             for (wx in listOf(-3.0, -1.7, 3.3)) m.cylinder(Vec3(x + wx, y - 1.25, -0.5), Vec3(x + wx, y + 1.25, -0.5), 0.5, dark, 10)
         }
-        truck(842.0, 126.0, yellow, true)
-        truck(900.0, 132.0, white, true)
-        truck(1010.0, 118.0, yellow, false)
-        truck(1100.0, 130.0, rgb(0.62f, 0.10f, 0.08f, 0.3f), false)
-        for (x in MASTS) {
+        for (t in field.trucks) truck(t.x, t.y, t.colour, t.tanker)
+        for (x in field.masts) {
             m.cylinder(Vec3(x, 138.0, 0.0), Vec3(x, 138.0, -20.0), 0.25, concrete, 8)
             m.box(Vec3(x, 137.4, -20.0), Vec3(2.2, 0.3, 0.5), light)
         }
         // The windsock's pole; the sock turns, so it is drawn by itself.
-        m.cylinder(Vec3(420.0, 62.0, 0.0), Vec3(420.0, 62.0, -7.0), 0.12, white, 8)
+        m.cylinder(Field.SOCK_AT.copy(z = 0.0), Field.SOCK_AT.copy(z = -7.0), 0.12, white, 8)
         return m.build()
     }
-
-    /** Where the windsock hangs on its pole. */
-    val SOCK_AT = Vec3(420.0, 62.0, -6.6)
 
     /** The windsock, streaming along +x from its ring; the tip sags a little. */
     fun windsock(): FloatArray {
@@ -353,13 +346,10 @@ object Meshes {
         return Pair(at.toFloatArray(), idx.toShortArray())
     }
 
-    /**
-     * The airfield's lights and trees, and the villages near it, in the world frame
-     * (x north, y east, z down), standing on the terrain. The runway runs north from
-     * x = 0 to x = 3000. Fixed seed: the same country every flight.
-     */
-    fun scenery(): FloatArray {
+    /** What stands beside an airport's runway: its lights and their posts, in the airport's own frame. */
+    fun runwayside(field: Field): FloatArray {
         val m = MeshBuilder()
+        val length = field.airport.lengthM
         val concrete = rgb(0.58f, 0.58f, 0.55f)
         val light = rgb(1.0f, 0.96f, 0.82f, -1f)
         val red = rgb(1.0f, 0.15f, 0.10f, -1f)
@@ -368,49 +358,59 @@ object Meshes {
         // Runway edge lights every 60 m, threshold lights, and the approach light bars.
         val hw = FlightSim.RUNWAY_WIDTH_M / 2 + 1.0
         var x = 0.0
-        while (x <= FlightSim.RUNWAY_LENGTH_M) {
+        while (x <= length) {
             for (s in listOf(-1.0, 1.0)) m.box(Vec3(x, s * hw, -0.3), Vec3(0.25, 0.25, 0.3), light)
             x += 60.0
         }
         for (y in -20..20 step 4) {
             m.box(Vec3(-2.0, y.toDouble(), -0.25), Vec3(0.3, 0.3, 0.25), green)
-            m.box(Vec3(FlightSim.RUNWAY_LENGTH_M + 2.0, y.toDouble(), -0.25), Vec3(0.3, 0.3, 0.25), red)
+            m.box(Vec3(length + 2.0, y.toDouble(), -0.25), Vec3(0.3, 0.3, 0.25), red)
         }
-        for (k in 1..15) {
+        for (k in 1..field.bars) {
             val ax = -60.0 * k
             m.box(Vec3(ax, 0.0, -1.5), Vec3(0.12, 0.12, 1.5), concrete)
             m.box(Vec3(ax, 0.0, -3.1), Vec3(0.4, 2.5, 0.25), light)
             if (k == 5) m.box(Vec3(ax, 0.0, -3.1), Vec3(0.4, 15.0, 0.25), light)
         }
         // The glide-slope lights' housings, left of the touchdown zone at each end; the lamps are NightLights.glideSlope.
-        for (k in NightLights.GLIDE_SLOPE.indices) for ((px, side) in listOf(400.0 to -1.0, FlightSim.RUNWAY_LENGTH_M - 400.0 to 1.0))
+        for (k in NightLights.GLIDE_SLOPE.indices) for ((px, side) in listOf(field.aim to -1.0, length - field.aim to 1.0))
             m.box(Vec3(px, side * NightLights.papiY(k), -0.6), Vec3(0.6, 1.5, 0.6), rgb(0.80f, 0.42f, 0.10f, 0.2f))
 
-        // Trees in clumps around the airfield.
-        val rnd = Random(2009)
-        val treeColors = listOf(rgb(0.13f, 0.24f, 0.11f), rgb(0.16f, 0.28f, 0.12f), rgb(0.11f, 0.20f, 0.10f), rgb(0.20f, 0.27f, 0.12f))
-        repeat(110) {
-            val cx = rnd.nextDouble(-6000.0, 9000.0)
-            val cy = rnd.nextDouble(-6000.0, 6000.0)
-            if (cy in -450.0..450.0 && cx in -1200.0..3400.0) return@repeat
-            repeat(rnd.nextInt(10, 36)) {
-                val px = cx + rnd.nextDouble(-140.0, 140.0)
-                val py = cy + rnd.nextDouble(-140.0, 140.0)
-                if (Terrain.lakeMask(py, px) > 0.4 && Terrain.distanceToRunway(py, px) > 5000) return@repeat
-                val h = rnd.nextDouble(8.0, 20.0)
-                m.tree(Vec3(px, py, groundZ(px, py) + 0.5), h * 0.33, h, treeColors[rnd.nextInt(treeColors.size)])
-            }
-        }
-
-        Villages.build(m, ::groundZ)
         return m.build()
     }
 
     /**
-     * Runway, taxiways and apron: 6 floats a vertex (NED position, local along/across
+     * The trees and villages round an airport, standing on the terrain: metres north and east of the
+     * airport's place, along the world's axes, and z from sea level. Fixed seed: the same country every flight.
+     */
+    fun country(airport: Airport): FloatArray {
+        val m = MeshBuilder()
+        // Trees in clumps around the airfield; in the mountains, thickest along the edge of the clearing.
+        val rnd = Random(2009)
+        val strip = airport == Airport.STRIP
+        val treeColors = listOf(rgb(0.13f, 0.24f, 0.11f), rgb(0.16f, 0.28f, 0.12f), rgb(0.11f, 0.20f, 0.10f), rgb(0.20f, 0.27f, 0.12f))
+        repeat(110) {
+            val cx = if (strip) rnd.nextDouble(-900.0, 2400.0) else rnd.nextDouble(-6000.0, 9000.0)
+            val cy = if (strip) rnd.nextDouble(380.0, 1100.0) * (if (it % 2 == 0) 1 else -1) else rnd.nextDouble(-6000.0, 6000.0)
+            if (cy in -450.0..450.0 && cx in -1200.0..3400.0 && !strip) return@repeat
+            repeat(rnd.nextInt(10, 36)) {
+                // Laid out along the runway, whichever way that runs.
+                val p = airport.place(Vec3(cx + rnd.nextDouble(-140.0, 140.0), cy + rnd.nextDouble(-140.0, 140.0), 0.0))
+                if (Terrain.lakeMask(p.y, p.x) > 0.4 && Terrain.distanceToRunway(p.y, p.x) > 5000) return@repeat
+                val h = rnd.nextDouble(8.0, 20.0)
+                m.tree(Vec3(p.x - airport.north, p.y - airport.east, groundZ(p.x, p.y) + 0.5), h * 0.33, h, treeColors[rnd.nextInt(treeColors.size)])
+            }
+        }
+
+        Villages.build(m, airport, ::groundZ)
+        return m.build()
+    }
+
+    /**
+     * Runway, taxiways and apron: 6 floats a vertex (position in the airport's own frame, local along/across
      * coordinates for the markings, surface kind: 0 runway, 1 taxiway, 2 apron).
      */
-    fun airfield(): FloatArray {
+    fun airfield(field: Field): FloatArray {
         val out = ArrayList<Float>()
         fun rect(x0: Double, x1: Double, y0: Double, y1: Double, kind: Int, local: (Double, Double) -> Pair<Double, Double>) {
             fun v(x: Double, y: Double) {
@@ -422,12 +422,12 @@ object Meshes {
         }
         val hw = FlightSim.RUNWAY_WIDTH_M / 2
         // Drawn in this order, later over earlier: apron and taxiways first, runway on top.
-        rect(650.0, 1150.0, 101.0, 140.0, 2) { x, y -> Pair(x, y) }
-        rect(-20.0, 3020.0, 78.5, 101.5, 1) { x, y -> Pair(x, y - 90.0) }
-        for (c in listOf(40.0, 1500.0, 2960.0)) {
-            rect(c - 11.5, c + 11.5, 20.0, 80.0, 1) { x, y -> Pair(y, x - c) }
+        rect(field.apron.start, field.apron.endInclusive, 101.0, 140.0, 2) { x, y -> Pair(x, y) }
+        if (field.taxiway) rect(-20.0, field.airport.lengthM + 20.0, 78.5, 101.5, 1) { x, y -> Pair(x, y - 90.0) }
+        for (c in field.links) {
+            rect(c - 11.5, c + 11.5, 20.0, if (field.taxiway) 80.0 else 101.5, 1) { x, y -> Pair(y, x - c) }
         }
-        rect(-60.0, FlightSim.RUNWAY_LENGTH_M + 60.0, -hw, hw, 0) { x, y -> Pair(x, y) }
+        rect(-60.0, field.airport.lengthM + 60.0, -hw, hw, 0) { x, y -> Pair(x, y) }
         return out.toFloatArray()
     }
 

@@ -104,10 +104,12 @@ data class Telemetry(
     val engines: List<Double> = emptyList(),
     /** Where on the aircraft smoke comes from an engine that has just failed; null when none does. */
     val smokeAt: Vec3? = null,
+    /** Where the pilot means to land: the cockpit's needles and maps lead there. */
+    val airport: Airport = Airport.HOME,
 )
 
 /** Where and how fast an air start begins. */
-class AirStart(val altM: Double, val speedMs: Double, val gammaDeg: Double, val northM: Double, val gear: Boolean, val fuelKg: Double)
+class AirStart(val altM: Double, val speedMs: Double, val gammaDeg: Double, val alongM: Double, val gear: Boolean, val fuelKg: Double)
 
 /**
  * Six-degree-of-freedom rigid-body flight model over the [Terrain].
@@ -232,16 +234,17 @@ class FlightSim(val spec: AircraftSpec) {
         fun startFlaps(spec: AircraftSpec, start: StartPoint) = if (spec.hasFlaps) start.flaps else 0.0
 
         /** The throttle a start point begins with. */
-        fun startThrottle(spec: AircraftSpec, start: StartPoint): Double = when (start) {
+        fun startThrottle(spec: AircraftSpec, start: StartPoint, route: Route = Route()): Double = when (start) {
             StartPoint.RUNWAY, StartPoint.DROP -> 0.0
             else -> {
-                val c = startConditions(spec, start)
+                val c = startConditions(spec, start, route)
                 val load = if (start == StartPoint.MATED) AirLaunch.massKg else 0.0
                 trimThrottle(spec, c.altM, c.speedMs, spec.emptyMassKg + c.fuelKg + load, startFlaps(spec, start), if (c.gear) 1.0 else 0.0, c.gammaDeg)
             }
         }
 
-        fun startConditions(spec: AircraftSpec, start: StartPoint): AirStart = when (start) {
+        /** [AirStart.alongM] is along the runway of the airport it starts from ([Route.at]), the start of it being 0. */
+        fun startConditions(spec: AircraftSpec, start: StartPoint, route: Route = Route()): AirStart = when (start) {
             StartPoint.RUNWAY, StartPoint.AIR_LOW -> AirStart(3048.0, if (spec.maxMach < 1.0) 180.0 else 220.0, 0.0, 0.0, false, spec.fuelCapacityKg)
             StartPoint.DROP -> AirStart(13716.0, 0.8 * Atmosphere.at(13716.0).speedOfSound, 0.0, -20000.0, false, spec.fuelCapacityKg)
             // Heading for the airfield, a minute and a half short of it, so a drop on the way
@@ -258,11 +261,14 @@ class FlightSim(val spec: AircraftSpec) {
                 val glide = spec.approachGlideDeg
                 val aim = if (glide > 6.0) -1800.0 else 0.0
                 val distance = 9000.0
-                AirStart(distance * kotlin.math.tan(glide.rad()), spec.approachSpeedMs * 1.13, -glide, aim - distance, true,
+                AirStart(route.to.elevationM + distance * kotlin.math.tan(glide.rad()), spec.approachSpeedMs * 1.13, -glide, aim - distance, true,
                     spec.fuelCapacityKg * spec.approachFuelFraction)
             }
         }
     }
+
+    /** Which airports this flight is between. [Route.from] counts at the next [reset], [Route.to] at once. */
+    var route = Route()
 
     var position = Vec3.ZERO; private set
     var velocity = Vec3.ZERO; private set
@@ -407,23 +413,23 @@ class FlightSim(val spec: AircraftSpec) {
             StartPoint.RUNWAY -> {
                 // Wheels just touching; the struts settle in the first second.
                 val wheelHeight = spec.gear.maxOf { it.position.z }
-                position = Vec3(150.0, 0.0, GROUND_Z - wheelHeight + 0.12)
+                position = route.from.place(Vec3(150.0, 0.0, 0.12 - wheelHeight))
                 velocity = Vec3.ZERO
-                attitude = Quat.IDENTITY
+                attitude = route.from.attitude
                 gearDown = true
                 engineDry = 0.0; engineWet = 0.0
                 wasAirborne = false
                 pendingInput = PilotInput(throttle = 0.0, brakes = start.brakes, flaps = flaps)
             }
             else -> {
-                val c = startConditions(spec, start)
+                val c = startConditions(spec, start, route)
                 fuelKg = c.fuelKg
-                airStart(c, startThrottle(spec, start), flaps)
+                airStart(route.at(start), c, startThrottle(spec, start, route), flaps)
             }
         }
         if (start == StartPoint.MATED && !carrying) {
             // The bomber is trimmed for the pair of them, and the rocket plane takes its attitude.
-            val b = FlightSim(AirLaunch.bomber).also { it.air.follow(air); it.reset(StartPoint.MATED) }
+            val b = FlightSim(AirLaunch.bomber).also { it.air.follow(air); it.route = route; it.reset(StartPoint.MATED) }
             carrier = Carrier(b.position, b.velocity, b.attitude)
             hanging = true
             hang()
@@ -437,8 +443,9 @@ class FlightSim(val spec: AircraftSpec) {
         wheelsLoaded = false
     }
 
-    private fun airStart(c: AirStart, throttle: Double, flaps: Double) {
-        position = Vec3(c.northM, 0.0, GROUND_Z - c.altM)
+    /** Begins in the air on the line of [from]'s runway, flying along it. Worked out as if it ran north, then turned. */
+    private fun airStart(from: Airport, c: AirStart, throttle: Double, flaps: Double) {
+        position = from.place(Vec3(c.alongM, 0.0, from.elevationM - c.altM))
         val gamma = c.gammaDeg.rad()
         velocity = Vec3(c.speedMs * kotlin.math.cos(gamma), 0.0, -c.speedMs * kotlin.math.sin(gamma))
         // Nose up by the angle of attack that carries the weight at this speed, so the
@@ -450,15 +457,18 @@ class FlightSim(val spec: AircraftSpec) {
         val cl = massKg * Atmosphere.gravity(c.altM, velocity.x) * kotlin.math.cos(gamma) / (q * s.wingAreaM2)
         val alpha = ((cl - s.cl0 - s.flapCl * flaps) / (s.clAlpha * Aero.liftSlopeFactor(s, mach))).coerceIn(-0.05, 15.0.rad())
         attitude = Quat.fromEuler(0.0, gamma + alpha, 0.0)
-        val wind = air.wind(position, heightAboveGround())
-        if (wind != Vec3.ZERO) {
-            // Pointed far enough into the wind to go due north over the ground, on the same path down.
+        val blowing = air.wind(position, heightAboveGround())
+        if (blowing != Vec3.ZERO) {
+            val wind = from.own(blowing)
+            // Pointed far enough into the wind to go straight along the runway's line over the ground, on the same path down.
             val crab = kotlin.math.asin((-wind.y / c.speedMs).coerceIn(-0.7, 0.7))
             val over = velocity.x * kotlin.math.cos(crab) + wind.x
             val down = over * kotlin.math.tan(-gamma)
             velocity = Vec3(over, 0.0, down)
             attitude = Quat.fromEuler(0.0, kotlin.math.asin((-(down - wind.z) / c.speedMs).coerceIn(-0.9, 0.9)) + alpha, crab)
         }
+        velocity = from.turned(velocity)
+        attitude = from.attitude * attitude
         gearDown = c.gear
         if (spec.engineKind == EngineKind.ROCKET) {
             engineDry = 0.0
@@ -494,6 +504,7 @@ class FlightSim(val spec: AircraftSpec) {
         val from = this
         return FlightSim(AirLaunch.rocket).apply {
             air.follow(from.air)
+            route = from.route
             reset(StartPoint.DROP)
             carrier = Carrier(from.position, from.velocity, from.attitude)
             time = from.time
@@ -935,6 +946,7 @@ class FlightSim(val spec: AircraftSpec) {
         val stallAngle = Aero.stallAngle(aeroSpec, mach) - 2.0.rad() * flapPosition
         val groundHeight = Terrain.height(position.y, position.x)
         return Telemetry(
+            airport = route.to,
             position = position,
             attitude = attitude,
             velocity = velocity,

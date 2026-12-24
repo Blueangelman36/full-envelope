@@ -12,7 +12,7 @@ class.
 **Status: Phase 4** (2026-12-24). Seven aircraft, each with its own flight model and 3D
 model with moving parts: a stealth fighter, a swing-wing bomber, a flying-wing bomber, a
 Mach 3 reconnaissance jet, a Mach 3 bomber with folding wingtips, a heavy bomber and a rocket
-plane that drops from under the heavy bomber's wing and reaches the edge of space. An airfield in farmland, with hills, lakes and a mountain range; tilt or
+plane that drops from under the heavy bomber's wing and reaches the edge of space. Three airports, in farmland, by a lake and in a mountain range; tilt or
 touch controls, a cockpit with working instruments for each aircraft, five camera views you can move; two challenges (a mountain course
 and a dogfight); other aircraft in the sky if you want them; wind, turbulence and weather you set yourself, at any hour of the day or night; a settings page; and the app tells
 you when a new version is out. See [the plan](#plan).
@@ -120,7 +120,7 @@ the middle of a flight (the wind takes a few seconds), and is kept between launc
 | Rain | none to heavy | Cuts the view to about 5 km when heavy, and makes the brakes weaker. Rain and thunder bring cloud with them. |
 | Thunderstorms | on, off | Towers to about 34,000 ft, with lightning. Inside one the air rises at over 3,000 ft a minute; in the rain below, it sinks. None starts near the runway, but the wind moves them. |
 | Wind speed | 0 to 40 kt | At the runway; higher up it is stronger, about 1.4 times at 330 ft and 2.6 times at 30,000 ft. |
-| Wind from | every 10° | The runway points north (360°). The line under the bars says what that makes: headwind or tailwind, and crosswind. |
+| Wind from | every 10° | The home field's runway points north (360°), the others 080° and 170°. The line under the bars says what that makes: headwind or tailwind, and crosswind. |
 | Turbulence | none to severe | Bumps, sharper the faster you fly. |
 
 A new installation starts with **fair**: a light 8-knot wind and slight bumps. **Clear** is nearly calm.
@@ -130,6 +130,24 @@ The challenges are always flown in still, fair weather, so that best times can b
 (**WIND 330/8**), and the windsock stands by the start of the runway. Steer so that the small
 circle, not the nose, is on the runway: the nose points a little into the wind. In the last 30 ft
 the rudder straightens the nose by itself, and it holds the jet straight as it rolls.
+
+### Airports (MENU → Airports)
+
+| | Runway | Length | Height | Where |
+|---|---|---|---|---|
+| **Home field** | 18/36 | 9,800 ft (3,000 m) | sea level | farmland |
+| **Lakeside** | 08/26 | 7,900 ft (2,400 m) | 100 ft | 14 miles south of the home field |
+| **Mountain strip** | 17/35 | 4,900 ft (1,500 m) | 3,900 ft | in a valley 29 miles north |
+
+- **Take off from** says where the runway start puts you, and where the starts in the air begin. It
+  counts from your next flight: tap **Runway, ready for take-off** on the menu.
+- **Land at** says which airport the light-blue marker, the compasses and the map screens lead to. It changes at
+  once, also in flight. **Final approach** and the wing drop begin on the way in to it.
+- Every aircraft that takes off by itself can use Lakeside. At the strip only the fighter can leave again with full
+  tanks, and only the fighter and the flying wing stop on it at their landing weight; the others run 60 to 500 m past the end.
+- Height above the sea is on the strip along the top; at the mountain strip it reads 3,900 ft on the ground.
+- The numbers on a runway are its direction: land on 17 heading 170°, on 35 heading 350°.
+- The challenges and **Other aircraft: near the home field** stay where they were.
 
 ### Night
 
@@ -204,7 +222,7 @@ again** and **Leave the challenge**, which puts you back in your own aircraft.
 
 Tap it to choose; it is kept between launches. Small pale arrows mark those within 5 miles.
 
-- **near the airport**: five fly circuits either side of the runway and above it. The two lowest
+- **near the home field**: five fly circuits either side of the runway and above it. The two lowest
   come past at 430 ft with their wheels down. None crosses the runway or the way in to it.
 - **around you**: five go about near you, mostly ahead, at about your height and speed, wherever
   you are. None can keep up with the Mach 3 jets or the rocket plane.
@@ -272,7 +290,7 @@ Tap a setting to change it; each is kept between launches.
     ruffled by the wind, villages where roads cross (`Villages.kt`; those within 7 km of the runway have
     houses that stand up, the rest are painted), gullies and broken rock on steep slopes, ragged snow on the peaks, the
     shadows of the clouds, and grass mown in strips round the runway.
-  - The airfield: a numbered runway (36 from the south, 18 from the north), arched hangars, a
+  - The airports (`Airport.kt` has the places, `Field.kt` what stands there): a numbered runway, arched hangars, a
     tower, a terminal, trucks, a windsock, and three fighters and a Mach 3 jet parked on the
     apron, all with shadows. It is scenery: you can fly through it.
   - Sky and haze: haze thins with height, and the ground fades into exactly the sky's
@@ -331,7 +349,7 @@ Tap a setting to change it; each is kept between launches.
 | 1 | In-app update check, settings, README polish | **done**: seen on the owner's phone |
 | 2 | Seven aircraft: stealth fighter, swing-wing bomber, flying-wing bomber, Mach 3 reconnaissance jet, Mach 3 bomber, heavy bomber, air-launched rocket plane | **built**: all pass the flight tests; flown on the owner's phone (0.1.32; the Mach 3 bomber and the wing drop in 0.1.34) |
 | 3 | Cockpit instruments, more camera views | **done**: flown on the owner's phone (0.1.48) |
-| 4 | More airports, night with lights, failures (terrain, clouds and time of day came early) | wind, turbulence and weather **done**: flown on the owner's phone (0.1.48). Night and failures **built** (2026-12-24), not yet flown on a phone |
+| 4 | More airports, night with lights, failures (terrain, clouds and time of day came early) | wind, turbulence and weather **done**: flown on the owner's phone (0.1.48). Night, failures and two more airports **built** (2026-12-24), not yet flown on a phone |
 
 ## What the tests check
 
@@ -366,7 +384,9 @@ its engines (0.17 m to spare each side), never touches the wing with its fin, ha
 falls at least 8 m clear in two seconds with the stick
 held any way, lights only after the drop, and starts at the bomber's place and speed when
 dropped from the bomber's cockpit; the bomber holds 45,000 ft with it and turns for home
-without it. `AirportSightTest` checks that the airport marker sits on the runway in the
+without it. `AirportGroundTest` checks that the ground
+is level under all three airports and clear on the way in, and that the shader has the same places;
+`AirportFlightTest` takes off from the two new ones and lands on them in every aircraft that can. `AirportSightTest` checks that the airport marker sits on the runway in the
 picture and gives the right bearing. `TrafficTest` watches the traffic for 15 minutes at the
 airport (never nearer than 280 m to the runway's line, never under 130 m) and 8 minutes around
 you in five kinds of flight. `ChallengeTest` flies both challenges in the real flight model with a
@@ -401,6 +421,16 @@ everything moved, and from the cockpit; CI keeps the pictures with each run as
 **model-previews**.
 
 ## What is not verified
+
+- **The airports of 2026-12-24 have not been on a phone.** `AirportFlightTest` flies each aircraft off both new
+  runways and lands all but the rocket plane on them; pictures show them by day and night, from the
+  runway, the air, the cockpit and the tower. Coming in to the strip by tilt, between the mountains, is untried.
+  - Measured: from Lakeside the Mach 3 bomber leaves the ground after 2,326 of the 2,400 m, the closest. At the strip the fighter
+    takes 735 m to leave and stops 1,294 m along; the Mach 3 bomber stops 2,006 m along, 500 m past the end.
+  - The rocket plane was never landed at the new ones by a test, only at the home field.
+  - A frame at the home field takes as long as in 0.1.48 (19 to 24 ms on the laptop, timed in turn); at
+    Lakeside 25 ms, at the strip 24 to 32. Building the two new airports adds about 0.03 s to the start there. Night, failures and
+    airports together made the app 24 KB bigger (301 KB before signing).
 
 - **The failures of 2026-12-24 have not been on a phone.** `FailureTest` flies every aircraft with an engine
   out in the cruise, at take-off and to a landing, and every jet to a landing with the wheels up; pictures

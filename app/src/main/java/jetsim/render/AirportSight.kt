@@ -1,12 +1,13 @@
 package jetsim.render
 
+import jetsim.physics.Airport
 import jetsim.physics.FlightSim
 import jetsim.physics.Vec3
 import kotlin.math.atan2
 import kotlin.math.sqrt
 
 /**
- * Where the airfield is, for the HUD's marker: how far off, which way, and where its runway
+ * Where the airport to land at is, for the HUD's marker: how far off, which way, and where its runway
  * is in the picture. Worked out from the camera that drew the frame, so the marker sits on
  * the runway in every view. Immutable: the GL thread makes one a frame, the HUD reads it.
  */
@@ -22,20 +23,18 @@ class AirportSight(
     val corners: FloatArray?,
 ) {
     companion object {
-        /** The middle of the runway. */
-        val CENTRE = Vec3(FlightSim.RUNWAY_LENGTH_M / 2, 0.0, 0.0)
-        private val CORNERS = listOf(0.0 to -1, FlightSim.RUNWAY_LENGTH_M to -1, FlightSim.RUNWAY_LENGTH_M to 1, 0.0 to 1)
-            .map { (x, side) -> Vec3(x, side * FlightSim.RUNWAY_WIDTH_M / 2, 0.0) }
+        private val CORNERS = Airport.entries.map { a -> listOf(0.0 to -1, a.lengthM to -1, a.lengthM to 1, 0.0 to 1)
+            .map { (x, side) -> a.place(Vec3(x, side * FlightSim.RUNWAY_WIDTH_M / 2, 0.0)) } }
         /** Twice the Earth's radius: distant ground is drawn d^2 / this lower (Shaders.TERRAIN_VS). */
         private const val EARTH_DIAMETER = 12742000.0
 
-        /** The airfield as an aircraft at [aircraft] has it, seen from [eye] along [forward]. */
-        fun from(aircraft: Vec3, eye: Vec3, forward: Vec3, up: Vec3, fovDeg: Double, aspect: Double): AirportSight {
-            val way = CENTRE - aircraft
+        /** [airport] as an aircraft at [aircraft] has it, seen from [eye] along [forward]. */
+        fun from(airport: Airport, aircraft: Vec3, eye: Vec3, forward: Vec3, up: Vec3, fovDeg: Double, aspect: Double): AirportSight {
+            val way = airport.centre - aircraft
             val picture = Picture(eye, forward, up, fovDeg, aspect)
             val out = FloatArray(8)
             var ahead = true
-            for ((i, c) in CORNERS.withIndex()) {
+            for ((i, c) in CORNERS[airport.ordinal].withIndex()) {
                 var d = c - eye
                 d = Vec3(d.x, d.y, d.z + (d.x * d.x + d.y * d.y) / EARTH_DIAMETER)
                 if (picture.along(d) < 1.0) { ahead = false; break }

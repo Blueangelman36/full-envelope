@@ -1,6 +1,8 @@
 package jetsim.render
 
 import jetsim.physics.Aircraft
+import jetsim.physics.Airport
+import jetsim.physics.Terrain
 import jetsim.physics.Vec3
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -71,13 +73,15 @@ class SceneryTest {
         for (part in listOf("pick < ${Villages.SHARE}", "step(h1, ${Villages.HOUSES})", "fract(w / ${Villages.PLOT_M})", "floor(w / ${Villages.ROADS_M} + 0.5)", "mod(cross2, 20.0) + 61.0", "id + 5.0", "id + 91.0", "tnoise(land / 150.0)"))
             assertTrue("the ground shader has no $part", fs.contains(part))
         assertTrue(Shaders.TERRAIN_VS.contains("* ${Villages.BEND_M}"))
-        val villages = Villages.near()
-        val houses = villages.flatten()
-        println("${villages.size} villages, ${houses.size} houses; scenery ${Meshes.scenery().size / 30} triangles")
-        assertTrue(villages.size in 6..40)
-        for (h in houses) {
-            assertTrue("a house by the runway", jetsim.physics.Terrain.distanceToRunway(h.east, h.north) > 1500)
-            assertTrue("a house in a lake", jetsim.physics.Terrain.lakeMask(h.east, h.north) < 0.42 || jetsim.physics.Terrain.distanceToRunway(h.east, h.north) < 5400)
+        for (airport in Airport.entries) {
+            val villages = Villages.near(airport)
+            val houses = villages.flatten()
+            println("${airport.label}: ${villages.size} villages, ${houses.size} houses; its country ${Meshes.country(airport).size / 30} triangles")
+            if (airport == Airport.STRIP) assertTrue("a village in the mountains", villages.isEmpty()) else assertTrue(villages.size in 6..40)
+            for (h in houses) {
+                assertTrue("a house by the runway", Terrain.clearing(h.east, h.north) > 1500)
+                assertTrue("a house in a lake", Terrain.lakeMask(h.east, h.north) < 0.42 || Terrain.distanceToRunway(h.east, h.north) < 5400)
+            }
         }
     }
 
@@ -122,7 +126,8 @@ class SceneryTest {
         }
         fun box(name: String, p: List<Vec3>) = Box(name, Vec3(p.minOf { it.x }, p.minOf { it.y }, p.minOf { it.z }), Vec3(p.maxOf { it.x }, p.maxOf { it.y }, p.maxOf { it.z }))
         fun points(mesh: FloatArray) = (mesh.indices step 10).map { Vec3(mesh[it].toDouble(), mesh[it + 1].toDouble(), mesh[it + 2].toDouble()) }
-        val planes = Meshes.PARKED.map { (id, north, east) ->
+        for (field in Field.ALL) {
+        val planes = field.parked.map { (id, north, east) ->
             val spec = Aircraft.byId(id)
             val (z, attitude) = AircraftModels.stance(spec)
             val b = box(id, points(AircraftModels.solid(AircraftModels.build(spec), wheels = true)).map { Vec3(north, east, z) + attitude.rotate(it) })
@@ -132,14 +137,17 @@ class SceneryTest {
             b
         }
         for (i in planes.indices) for (j in 0 until i) assertTrue("${planes[i].name} $i touches ${planes[j].name} $j", !planes[i].meets(planes[j]))
-        val buildings = points(Meshes.buildings()).chunked(3).map { box("a building", it) }
+        val buildings = points(Meshes.buildings(field)).chunked(3).map { box("a building", it) }
         for (p in planes) assertTrue("${p.name} runs into something on the apron", buildings.none { it.meets(p) })
+        assertTrue("a building on the taxiway or the runway", buildings.none { it.lo.y < 61 })
+        }
     }
 
     @Test
     fun buildingsAreWoundTheWayTheirNormalsPoint() {
-        val m = Meshes.buildings()
-        println("buildings: ${m.size / 30} triangles")
+        for (field in Field.ALL) {
+        val m = Meshes.buildings(field)
+        println("${field.airport.label}: buildings of ${m.size / 30} triangles")
         var backwards = 0
         for (i in m.indices step 30) {
             fun v(vertex: Int, at: Int) = (i + vertex * 10 + at).let { Vec3(m[it].toDouble(), m[it + 1].toDouble(), m[it + 2].toDouble()) }
@@ -147,6 +155,7 @@ class SceneryTest {
             if (face.length() > 1e-9 && (face dot (v(0, 3) + v(1, 3) + v(2, 3))) < 0) backwards++
         }
         assertEquals(0, backwards)
+        }
     }
 
     /** The flames, the eye and the wingtips are placed by the spec; the model has to be there. */
