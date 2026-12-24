@@ -135,17 +135,27 @@ object Gl {
     class IndexedMesh(data: FloatArray, layout: IntArray, indices: ShortArray) {
         private val vao: Int
         private val count = indices.size
+        private val buffers = IntArray(2)
 
         init {
-            vao = vertexArray(layout, data.size * 4, floatBuffer(data), GLES30.GL_STATIC_DRAW).first
+            val (a, b) = vertexArray(layout, data.size * 4, floatBuffer(data), GLES30.GL_STATIC_DRAW)
+            vao = a
+            buffers[0] = b
             GLES30.glBindVertexArray(vao)
             val ids = IntArray(1)
             GLES30.glGenBuffers(1, ids, 0)
+            buffers[1] = ids[0]
             GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, ids[0])
             val buf = ByteBuffer.allocateDirect(indices.size * 2).order(ByteOrder.nativeOrder()).asShortBuffer()
             buf.put(indices).position(0)
             GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, indices.size * 2, buf, GLES30.GL_STATIC_DRAW)
             GLES30.glBindVertexArray(0)
+        }
+
+        /** Gives its memory back; it can't be drawn after this. */
+        fun delete() {
+            GLES30.glDeleteVertexArrays(1, intArrayOf(vao), 0)
+            GLES30.glDeleteBuffers(2, buffers, 0)
         }
 
         /** Draws all of it, or one of [parts] equal runs of its indices. */

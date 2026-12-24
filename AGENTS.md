@@ -191,9 +191,30 @@ only pass/fail.
   run it after moving a wing, a fin or a mark.
 - **`SceneRenderer.nearFor`** moves the near limit of the fly-by and tower cameras out with
   distance. At a fixed 1 m, depth is too coarse for paint 2 cm off the skin 1 km away.
-- **The light comes from `TimeOfDay` / `Daylight`**, picked up every frame. Midday must light
-  level ground at about 1 (`SceneryTest`), or every ground colour shifts. Its constant names
-  are saved in settings (`timeOfDay`): never rename one.
+- **The light comes from `Overhead`**, made every frame from `TimeOfDay.at(hour)` and the weather. Midday
+  must light level ground at about 1 (`SceneryTest`), or every ground colour shifts. `TimeOfDay`'s
+  constant names were saved by versions up to 0.1.44 (`timeOfDay`) and still set the first hour: never rename one.
+- **Wind: the flight model has two velocities.** Lift, drag, Mach and the needles use the velocity through
+  the air (`FlightSim.air`); wheels, ground speed and the flight-path circle use the one over the ground.
+  With `Weather.STILL` everything must come out exactly as before there was wind.
+- **`Air` belongs to a flight, but the clouds are everybody's**: when a new `FlightSim` takes over, call
+  `air.follow(old)`, or the clouds jump and the rocket plane drops into other air than the bomber's.
+- **`Storms.ALL` is where the air is rough and where `cloudTile` builds the towers.** Move them there only,
+  clear of the runway and its approach (`WeatherTest`).
+- **The closed layer's noise exists twice**: `DECK_FS` draws it, `Overcast` tells whether the
+  camera is in it. Change both together (`OverheadTest`). Its patch sizes x 240 must divide `Overcast.PERIOD`.
+- **`cloudTile(0.3)` is the sky of every version before the weather**, and of the challenges. More cover adds clouds to
+  it from a second random series; drawing extra numbers from the first moves every cloud.
+- **Storm towers are few, big puffs** because each lies over dozens of others. Marking their solid middles in the
+  depth buffer first was tried: no faster, and it left faint outlines.
+- **Challenges are flown in `Weather.STILL`**, or best times mean nothing.
+- **Rudder help in wind** (`FlightSim`): from 10 m down to the ground it turns the nose along the track, and on the wheels it
+  holds against the wind on the fin. Higher up it let the jet drift off the runway; without it
+  the big jets weathercocked off it.
+- **Weather is saved as figures, not as a preset's name** (`hour`, `weather.*` in `Settings`), so `WeatherKind`
+  can be retuned. Never rename a key.
+- **Menu bars** (`HudView.Slide`) set `FlightSession.settings` while dragged and save when the finger
+  lifts. Their code must read `settings` afresh, not the copy the page was drawn with.
 - **Swing-wing parts turn about `Part.swingPivot`** (about +z by side x sweep) before their
   own hinge; gear legs and doors turn by `Part.travel` when retracted. Folding wingtips use the
   same "sweep" numbers (`SweepSpec.foldingTips`), but are `WINGTIP` parts hinged about +x.

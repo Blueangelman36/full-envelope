@@ -58,6 +58,8 @@ class Carrier(var position: Vec3, var velocity: Vec3, var attitude: Quat) {
     private var climb = kotlin.math.asin((-velocity.z / max(speed, 1.0)).coerceIn(-1.0, 1.0))
     /** The nose's height above the flight path. */
     private val alpha = attitude.pitch() - climb
+    /** How far the nose points off the way over the ground, into the wind. */
+    private val crab = wrapPi(attitude.yaw() - heading)
     private var turned = 0.0
 
     /** [sinceDrop]: seconds since the rocket plane left, or null while it hangs there. */
@@ -73,6 +75,6 @@ class Carrier(var position: Vec3, var velocity: Vec3, var attitude: Quat) {
         if (sinceDrop != null) turned += turn
         velocity = Vec3(speed * cos(climb) * cos(heading), speed * cos(climb) * sin(heading), -speed * sin(climb))
         position += velocity * dt
-        attitude = Quat.fromEuler(bank, climb + alpha, heading)
+        attitude = Quat.fromEuler(bank, climb + alpha, heading + crab)
     }
 }

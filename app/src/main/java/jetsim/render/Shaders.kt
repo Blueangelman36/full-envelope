@@ -179,7 +179,10 @@ vec3 film(vec3 c) {
      */
     const val CLOUD_SHADE_GLSL = """
 uniform sampler2D uClouds;
+uniform vec3 uCloudsAt; // how far the wind has taken them, east and north, and how far they are above 2,000 m
 float sunThroughClouds(vec2 en, float height) {
+    en -= uCloudsAt.xy;
+    height -= uCloudsAt.z;
     float up = max(2100.0 - height, 0.0) / max(uSunDir.y, 0.12);
     float shade = texture(uClouds, (en + vec2(uSunDir.x, -uSunDir.z) * up) / 32000.0).r;
     return 1.0 - 0.8 * shade * (1.0 - smoothstep(1500.0, 2100.0, height));
@@ -213,6 +216,7 @@ void main() {
 in vec2 vNdc;
 uniform mat4 uInvViewProj;
 uniform vec2 uCamEn; // the camera's place, metres east and north
+uniform vec2 uHigh; // how much ice cloud there is, and how much of the sun's disc shows
 out vec4 frag;
 void main() {
     vec4 far = uInvViewProj * vec4(vNdc, 1.0, 1.0);
@@ -220,7 +224,7 @@ void main() {
     vec3 col = dir.y + uDip < 0.0 ? fogColor(dir) : skyColor(dir);
     float toSun = max(dot(dir, uSunDir), 0.0);
     float sun = smoothstep(0.99975, 0.99990, toSun);
-    if (dir.y > 0.03 && uCamY < 8800.0) {
+    if (dir.y > 0.03 && uCamY < 8800.0 && uHigh.x > 0.01) {
         // Cirrus: ice cloud 9.5 km up, combed out into streaks by the wind. Gone by the time
         // you climb to it.
         vec2 at = uCamEn + vec2(dir.x, -dir.z) * ((9500.0 - uCamY) / dir.y);
@@ -231,13 +235,14 @@ void main() {
         float ice = smoothstep(0.40, 0.86, wisps) * smoothstep(0.35, 0.72, broad.x);
         ice *= smoothstep(0.03, 0.22, dir.y) * (1.0 - smoothstep(6000.0, 8800.0, uCamY));
         vec3 white = mix(vec3(1.0), uSunCol, 0.55) * (0.92 + 0.35 * pow(toSun, 8.0));
+        ice *= uHigh.x;
         col = mix(col, white, 0.42 * ice);
         sun *= 1.0 - 0.5 * ice;
     }
     // A milky band just above the horizon, thinning out as you climb.
     float above = max(dir.y + uDip, 0.0);
     col = mix(col, fogColor(dir) * 1.03, exp(-above * 40.0) * 0.5);
-    col += mix(vec3(1.0), uSunCol, 0.6) * sun * 4.0;
+    col += mix(vec3(1.0), uSunCol, 0.6) * sun * uHigh.y * 4.0;
     frag = vec4(film(col) + dither(), 1.0);
 }
 """
@@ -853,6 +858,7 @@ layout(location = 3) in vec3 aLump;
 uniform mat4 uView;
 uniform mat4 uProj;
 uniform mat4 uModel;
+uniform vec3 uDeckAt;
 out vec2 vCorner;
 out vec3 vRel;
 out vec3 vLump;
@@ -870,6 +876,8 @@ void main() {
     vRise = aSizeSeedRise.z + off.x * uView[1][0] + off.y * uView[1][1];
     vLump = mat3(uView) * (mat3(uModel) * aLump);
     gl_Position = uProj * eye;
+    // Behind a closed layer CLOUD_FS would throw every pixel of it away: don't draw it at all.
+    if (uDeckAt.y >= 1.0 && (aCenter.y + uModel[3][1] - uDeckAt.x) * uDeckAt.z < -130.0) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }
 """
 
@@ -880,6 +888,8 @@ in vec3 vLump;
 in float vRise;
 flat in float vSeed;
 uniform vec3 uSunView;
+uniform vec3 uDeckAt; // the layer: its height from the camera, how closed it is, 1 seen from above or -1 from below
+uniform float uDark; // how heavy the clouds are: storms
 out vec4 frag;
 void main() {
     float r2 = dot(vCorner, vCorner);
@@ -891,6 +901,8 @@ void main() {
     float rag = 0.50 * n1.x + 0.30 * n2.x + 0.20 * n3.x - 0.5;
     float a = 1.0 - smoothstep(0.48, 0.86, sqrt(r2) + 0.95 * rag);
     a *= smoothstep(-20.0, 45.0, vRise + 160.0 * rag);
+    // What is behind the layer of cloud can't be seen through it.
+    a *= 1.0 - uDeckAt.y * (1.0 - smoothstep(-60.0, 160.0, (vRel.y + dot(vRel.xz, vRel.xz) / 12742000.0 - uDeckAt.x) * uDeckAt.z + 120.0 * rag));
     if (a < 0.004) discard;
     // Billows: the ball's own roundness, dented by the same noise that frays its edge.
     vec2 dents = (n2.yz - 0.5) * 1.1 + (n3.yz - 0.5) * 0.7;
@@ -901,6 +913,7 @@ void main() {
     float depth = 0.45 + 0.55 * smoothstep(-40.0, 650.0, vRise);
     vec3 shadowSide = mix(vec3(0.61, 0.65, 0.73) * uSkyLight, uZenith * 0.5 + 0.35 * uSkyLight, 0.3);
     vec3 col = mix(mix(shadowSide, shadowSide * (0.4 + 0.6 * uSunCol), 0.6) * (0.80 + 0.25 * depth), mix(vec3(1.0), uSunCol, 0.5) * 1.02, lit * depth + 0.12 * (1.0 - depth));
+    col *= 1.0 - uDark * (1.0 - 0.75 * smoothstep(300.0, 5000.0, vRise));
     // Sunlight coming through: clouds near the sun are brighter than the sky, their thin rims
     // most. The cloud's own rim, not each puff's, or it would look like froth.
     float rim = 1.0 - smoothstep(0.1, 0.75, abs(vLump.z));
@@ -911,6 +924,56 @@ void main() {
     a *= 1.0 - 0.85 * fog;
     a *= smoothstep(40.0, 250.0, length(vRel));
     frag = vec4(film(col) + dither(), a * 0.96);
+}
+"""
+
+    /**
+     * The layer of cloud: a disc round the camera, bent with the Earth, holes in it where the noise is
+     * low. From below it is grey, lighter where it is thin; from above it is lit by the sun.
+     * [Overcast.thickness] works out the same noise, to know when the camera is in it.
+     */
+    const val DECK_VS = HEAD + """
+layout(location = 0) in vec2 aAt; // east and south of the camera, in shares of uReach
+uniform mat4 uViewProj;
+uniform float uReach;
+uniform float uHeight; // of the layer above the camera
+out vec3 vRel;
+void main() {
+    vec2 at = aAt * uReach;
+    vRel = vec3(at.x, uHeight - dot(at, at) / 12742000.0, at.y);
+    gl_Position = uViewProj * vec4(vRel, 1.0);
+}
+"""
+    const val DECK_FS = HEAD + ATMOS_GLSL + TNOISE_GLSL + """
+in vec3 vRel;
+uniform vec4 uDeck; // where the camera is in the noise, east and north; how closed the layer is; 1 from above
+uniform float uDark;
+out vec4 frag;
+float thick(vec2 at) {
+    return 0.50 * tnoise(at / 4800.0).x + 0.32 * tnoise(at / 1200.0).y + 0.18 * tnoise(at / 400.0).z;
+}
+void main() {
+    vec2 at = vec2(vRel.x, -vRel.z) + uDeck.xy;
+    float d = thick(at);
+    float cut = 0.74 - 0.66 * uDeck.z;
+    // Ragged edges close by; far off they would only flicker.
+    float close = 1.0 - smoothstep(4000.0, 14000.0, length(vRel));
+    float rough = close * (0.6 * tnoise(at / 150.0).x + 0.4 * tnoise(at / 60.0).y - 0.5);
+    float a = smoothstep(cut - 0.05, cut + 0.09 - 0.03 * close, d + 0.12 * rough);
+    a *= smoothstep(5.0, 140.0, abs(vRel.y) + 0.02 * length(vRel.xz));
+    if (a < 0.004) discard;
+    vec3 col;
+    if (uDeck.w > 0.5) {
+        vec2 sun = vec2(uSunDir.x, -uSunDir.z);
+        // Lit where it rises towards the sun; the lower the sun, the longer the slopes' shadows.
+        float slope = (d - thick(at + sun * 260.0)) * mix(5.0, 3.4, uSunDir.y);
+        float lit = clamp(0.60 + slope + 1.5 * (d - 0.5) + 0.5 * rough, 0.0, 1.0);
+        vec3 shade = mix(vec3(0.61, 0.65, 0.73) * uSkyLight, uZenith * 0.5 + 0.35 * uSkyLight, 0.3);
+        col = mix(shade * 0.86, mix(vec3(1.0), uSunCol, 0.5), lit);
+    } else {
+        col = uZenith * (1.16 - 0.75 * (d - cut) * (1.0 - 0.45 * uDeck.z) + 0.25 * (tnoise(at / 1200.0).w - 0.5));
+    }
+    frag = vec4(film(applyFog(col, vRel)) + dither(), a);
 }
 """
 

@@ -17,10 +17,12 @@ import jetsim.physics.LaunchMate
 import jetsim.physics.MountainRun
 import jetsim.physics.OtherAircraft
 import jetsim.physics.Quat
+import jetsim.physics.Storms
 import jetsim.physics.Telemetry
 import jetsim.physics.Terrain
 import jetsim.physics.Traffic
 import jetsim.physics.Vec3
+import jetsim.physics.Weather
 import jetsim.physics.smoothstep
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
@@ -87,6 +89,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
         private const val PASSING_REACH = 25000.0
 
         private val VAPOUR = floatArrayOf(0.97f, 0.98f, 1.0f)
+        private val BOLT = floatArrayOf(1.6f, 1.55f, 1.9f)
         private val SMOKE = floatArrayOf(0.16f, 0.15f, 0.15f)
         private val YOUR_TRACER = floatArrayOf(1.0f, 0.86f, 0.45f)
         private val THEIR_TRACER = floatArrayOf(1.0f, 0.36f, 0.22f)
@@ -100,6 +103,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
     private var cloudProgram = 0
     private var trailProgram = 0
     private var depthProgram = 0
+    private var deckProgram = 0
     /** The shadow map's texture and framebuffer; null on a phone that can't draw one. */
     private var shadowMap: Pair<Int, Int>? = null
     private val toLight = FloatArray(16)
@@ -120,7 +124,12 @@ class SceneRenderer : GLSurfaceView.Renderer {
     private class Parked(val mesh: Gl.Mesh, val skin: SkinStyle, val radius: Double, val height: Double, val attitude: Quat)
     /** Everything in the scenery mesh is within this of [SCENERY_CENTRE]. */
     private var sceneryRadius = 0.0
-    private lateinit var cloudMesh: Gl.IndexedMesh
+    private lateinit var sockMesh: Gl.Mesh
+    private lateinit var deckMesh: Gl.IndexedMesh
+    private var cloudMesh: Gl.IndexedMesh? = null
+    /** The cover and storms [cloudMesh] was made for, and when; it is made again when they change. */
+    private var cloudsFor: Pair<Int, Boolean>? = null
+    private var cloudsAt = 0L
     private lateinit var trailMesh: Gl.DynamicMesh
     /** The hands, screens and controls in the cockpit, drawn afresh [PANEL_HZ] times a second. */
     private lateinit var panelMesh: Gl.DynamicMesh
@@ -169,8 +178,11 @@ class SceneRenderer : GLSurfaceView.Renderer {
     private val zenith = FloatArray(3)
     private val sunGlow = FloatArray(3)
     private val horizonSun = FloatArray(3)
-    /** The light at the time of day chosen in Settings, picked up at the start of each frame. */
-    private var light = TimeOfDay.MIDDAY.light
+    /** The layer of cloud's noise. */
+    private val layer = Overcast(Meshes.noiseTable())
+    /** What the weather does to this frame, and the light it leaves. */
+    private var sky = Overhead(TimeOfDay.MIDDAY.light, Weather.STILL, Vec3.ZERO, Vec3.ZERO, 0.0, layer)
+    private val light get() = sky.light
     private var cloudMap = 0
     private var noiseMap = 0
     private var treeMap = 0
@@ -187,6 +199,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
         cloudProgram = Gl.program(Shaders.CLOUD_VS, Shaders.CLOUD_FS)
         trailProgram = Gl.program(Shaders.TRAIL_VS, Shaders.TRAIL_FS)
         depthProgram = Gl.program(Shaders.DEPTH_VS, Shaders.DEPTH_FS)
+        deckProgram = Gl.program(Shaders.DECK_VS, Shaders.DECK_FS)
         shadowMap = Gl.shadowMap(SHADOW_N)
 
         val lit = intArrayOf(3, 3, 4)
@@ -199,17 +212,18 @@ class SceneRenderer : GLSurfaceView.Renderer {
         val scenery = Meshes.scenery()
         sceneryMesh = Gl.Mesh(scenery, lit)
         buildingsMesh = Gl.Mesh(Meshes.buildings(), lit)
+        sockMesh = Gl.Mesh(Meshes.windsock(), lit)
+        deckMesh = Meshes.deckDisc().let { (at, idx) -> Gl.IndexedMesh(at, intArrayOf(2), idx) }
         nextRingMesh = Gl.Mesh(Meshes.ring(MountainRun.RADIUS_M, floatArrayOf(1.0f, 0.72f, 0.16f, -1f)), lit)
         ringMesh = Gl.Mesh(Meshes.ring(MountainRun.RADIUS_M, floatArrayOf(0.80f, 0.90f, 1.0f, -1f)), lit)
         parked.clear()
         passing.clear()
         sceneryRadius = (scenery.indices step 10).maxOf { (Vec3(scenery[it].toDouble(), scenery[it + 1].toDouble(), scenery[it + 2].toDouble()) - SCENERY_CENTRE).length() }
-        val clouds = Meshes.cloudTile()
-        cloudMesh = Gl.IndexedMesh(clouds, intArrayOf(3, 2, 3, 3), Meshes.cloudOrders(clouds))
-        cloudShade = Meshes.cloudShadows(clouds)
+        cloudMesh = null   // it went with the old GL context
+        cloudsFor = null
+        makeClouds()
         noiseMap = Gl.repeatingMap(Meshes.noiseTable(), Meshes.NOISE_N, rgba = true, shrinks = false)
         treeMap = Gl.repeatingMap(Meshes.treetops(), Meshes.TREES_N, rgba = true)
-        cloudMap = Gl.repeatingMap(cloudShade, Meshes.CLOUD_MAP_N)
         trailMesh = Gl.DynamicMesh(TRAIL_FLOATS, intArrayOf(3, 2))
         panelMesh = Gl.DynamicMesh(Cockpits.LIVE_FLOATS, intArrayOf(3, 3, 4))
         panelFor = ""
@@ -224,6 +238,23 @@ class SceneRenderer : GLSurfaceView.Renderer {
         stencil = bits[0] >= 8
         GLES30.glDisable(GLES30.GL_CULL_FACE)
         lastNanos = 0L
+    }
+
+    /** Makes the clouds for the weather, if they aren't those already. A few times a second at most, while a finger drags the setting. */
+    private fun makeClouds() {
+        val w = FlightSession.sim.air.weather
+        val key = Pair(round(w.cover * 20).toInt(), w.thunder)
+        val now = System.nanoTime()
+        if (key == cloudsFor || (cloudsFor != null && now - cloudsAt < 250_000_000L)) return
+        val first = cloudsFor == null
+        cloudsFor = key
+        cloudsAt = now
+        val clouds = Meshes.cloudTile(key.first / 20.0, key.second)
+        cloudMesh?.delete()
+        cloudMesh = Gl.IndexedMesh(clouds, intArrayOf(3, 2, 3, 3), Meshes.cloudOrders(clouds))
+        cloudShade = Meshes.cloudShadows(clouds)
+        if (!first) GLES30.glDeleteTextures(1, intArrayOf(cloudMap), 0)
+        cloudMap = Gl.repeatingMap(cloudShade, Meshes.CLOUD_MAP_N)
     }
 
     override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) {
@@ -244,9 +275,13 @@ class SceneRenderer : GLSurfaceView.Renderer {
             rateFrames = 0
         }
 
+        // Challenges are always flown in the same fair weather, or their best times would mean nothing.
+        fun weather() = if (FlightSession.world.challenge != null) Weather.STILL else FlightSession.settings.weather
+        FlightSession.sim.air.weather = weather()
         while (true) {
             when (val c = FlightSession.commands.poll() ?: break) {
                 is Command.Reset -> {
+                    FlightSession.sim.air.weather = FlightSession.settings.weather
                     FlightSession.sim.reset(c.start)
                     FlightSession.world.clear(FlightSession.sim)
                     restarted()
@@ -254,14 +289,21 @@ class SceneRenderer : GLSurfaceView.Renderer {
                 is Command.SelectAircraft -> {
                     val spec = Aircraft.byId(c.id)
                     if (spec.id != FlightSession.sim.spec.id) {
-                        FlightSession.sim = FlightSim(spec).also { it.reset(c.start ?: spec.starts.first()) }
+                        val air = FlightSession.sim.air
+                        FlightSession.sim = FlightSim(spec).also {
+                            it.air.follow(air)
+                            it.air.weather = FlightSession.settings.weather
+                            it.reset(c.start ?: spec.starts.first())
+                        }
                         FlightSession.world.clear(FlightSession.sim)
                         restarted()
                     }
                 }
                 is Command.StartChallenge -> {
                     val spec = Aircraft.stealthFighter
-                    if (FlightSession.sim.spec.id != spec.id) FlightSession.sim = FlightSim(spec)
+                    val air = FlightSession.sim.air
+                    if (FlightSession.sim.spec.id != spec.id) FlightSession.sim = FlightSim(spec).also { it.air.follow(air) }
+                    FlightSession.sim.air.weather = Weather.STILL
                     FlightSession.world.start(c.kind, FlightSession.sim)
                     restarted()
                 }
@@ -278,6 +320,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
             }
         }
         val sim = FlightSession.sim
+        makeClouds()
         sim.setInput(FlightSession.input)
         if (!FlightSession.paused) sim.advance(dt)
         val world = FlightSession.world
@@ -457,7 +500,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
 
     private fun setAtmosphere(altitude: Double) {
         val h = altitude / 1000.0
-        val t1 = (h / 15.0).coerceIn(0.0, 1.0)
+        val t1 = (h / 15.0).coerceIn(0.0, 1.0) * (1 - sky.veiled)
         val t2 = ((h - 15.0) / 20.0).coerceIn(0.0, 1.0)
         fun mix3(out: FloatArray, a: FloatArray, b: DoubleArray, c: DoubleArray) {
             for (i in 0..2) {
@@ -490,11 +533,12 @@ class SceneRenderer : GLSurfaceView.Renderer {
 
     /** How much of the sun reaches [pos] past the clouds: the same map and sum as CLOUD_SHADE_GLSL. */
     private fun sunThroughClouds(pos: Vec3): Double {
-        val height = -pos.z
+        val height = -pos.z - (sky.weather.baseM - 2000)
         val up = max(2100.0 - height, 0.0) / max(light.sun[1].toDouble(), 0.12)
+        val drift = sky.drift
         val m = Meshes.CLOUD_TILE_M / Meshes.CLOUD_MAP_N
-        val n = (pos.x - light.sun[2] * up) / m - 0.5
-        val e = (pos.y + light.sun[0] * up) / m - 0.5
+        val n = (pos.x - drift.x - light.sun[2] * up) / m - 0.5
+        val e = (pos.y - drift.y + light.sun[0] * up) / m - 0.5
         val fn = n - floor(n)
         val fe = e - floor(e)
         fun at(i: Int, j: Int) = cloudShade[Math.floorMod(floor(n).toInt() + i, Meshes.CLOUD_MAP_N) * Meshes.CLOUD_MAP_N + Math.floorMod(floor(e).toInt() + j, Meshes.CLOUD_MAP_N)].toDouble()
@@ -503,7 +547,6 @@ class SceneRenderer : GLSurfaceView.Renderer {
     }
 
     private fun draw(t: Telemetry, other: Telemetry?, others: List<OtherAircraft>, challenge: ChallengeState?, foeNow: Telemetry?, dt: Double) {
-        light = FlightSession.settings.timeOfDay.light
         val cameraView = FlightSession.view
         val cam = camera(t, dt)
         val spec = FlightSession.sim.spec
@@ -512,6 +555,10 @@ class SceneRenderer : GLSurfaceView.Renderer {
         val groundUnderEye = Terrain.height(cam.eye.y, cam.eye.x)
         val eye = if (-cam.eye.z < groundUnderEye + 1.5) Vec3(cam.eye.x, cam.eye.y, -(groundUnderEye + 1.5)) else cam.eye
         val altitude = -eye.z
+        val air = FlightSession.sim.air
+        val weather = air.weather
+        val drift = air.drift
+        sky = Overhead(TimeOfDay.at(FlightSession.settings.hour), weather, drift, eye, t.timeS, layer)
         setAtmosphere(altitude)
         FlightSession.airport = if (!FlightSession.settings.showAirport) null
         else AirportSight.from(t.position, eye, cam.forward, cam.up, cam.fovDeg.toDouble(), width.toDouble() / height)
@@ -572,6 +619,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
         GLES30.glUseProgram(flatProgram)
         atmosphere(flatProgram)
         GLES30.glUniform1i(loc(flatProgram, "uClouds"), 0)
+        cloudsAt(flatProgram)
         worldModel(Vec3.ZERO - eye, Quat.IDENTITY)
         setMatrices(flatProgram)
         airfieldMesh.draw()
@@ -579,9 +627,10 @@ class SceneRenderer : GLSurfaceView.Renderer {
         // 3. The aircraft's shadow on the ground below it.
         val agl = t.heightAboveGroundM
         val sunOnJet = sunThroughClouds(t.position)
+        val sunny = sky.sunny
         // With the sun on the horizon there is no shadow worth drawing: it would reach for miles.
         val nearField = (APRON - eye).length() < 15000.0
-        if (((agl < 300 && !t.crashed) || nearField) && light.sun[1] > 0.08) {
+        if (((agl < 300 && !t.crashed) || nearField) && light.sun[1] > 0.08 && sunny > 0.1) {
             GLES30.glEnable(GLES30.GL_BLEND)
             GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
             if (stencil) {
@@ -596,7 +645,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
             if (nearField) {
                 // The buildings' and parked aircraft's, on the airfield, which is flat and at sea level.
                 GLES30.glUniform1f(loc(shadowProgram, "uPlaneY"), (-altitude).toFloat())
-                GLES30.glUniform1f(loc(shadowProgram, "uAlpha"), (0.5 * (sunThroughClouds(APRON) * 1.25 - 0.25).coerceIn(0.0, 1.0)).toFloat())
+                GLES30.glUniform1f(loc(shadowProgram, "uAlpha"), (0.5 * sunny * (sunThroughClouds(APRON) * 1.25 - 0.25).coerceIn(0.0, 1.0)).toFloat())
                 worldModel(Vec3.ZERO - eye, Quat.IDENTITY)
                 setMatrices(shadowProgram)
                 buildingsMesh.draw()
@@ -604,13 +653,13 @@ class SceneRenderer : GLSurfaceView.Renderer {
                 // Low traffic goes past beside the runway, over the same flat ground.
                 val low = others.filter { it.traffic && -it.position.z < 300 && Terrain.height(it.position.y, it.position.x) == 0.0 }
                 forPassing(low, eye, cam) { o, p ->
-                    GLES30.glUniform1f(loc(shadowProgram, "uAlpha"), (0.5 * (1 + o.position.z / 300) * (sunThroughClouds(o.position) * 1.25 - 0.25).coerceIn(0.0, 1.0)).toFloat())
+                    GLES30.glUniform1f(loc(shadowProgram, "uAlpha"), (0.5 * sunny * (1 + o.position.z / 300) * (sunThroughClouds(o.position) * 1.25 - 0.25).coerceIn(0.0, 1.0)).toFloat())
                     setMatrices(shadowProgram)
                     p.mesh.draw()
                 }
             }
             GLES30.glUniform1f(loc(shadowProgram, "uPlaneY"), (t.groundHeightM - altitude).toFloat())
-            GLES30.glUniform1f(loc(shadowProgram, "uAlpha"), (0.5 * (1 - agl / 300) * (sunOnJet * 1.25 - 0.25).coerceIn(0.0, 1.0)).toFloat())
+            GLES30.glUniform1f(loc(shadowProgram, "uAlpha"), (0.5 * sunny * (1 - agl / 300) * (sunOnJet * 1.25 - 0.25).coerceIn(0.0, 1.0)).toFloat())
             // Once dropped, the bomber is miles up while the rocket plane lands: no shadow of it.
             if (agl < 300 && !t.crashed) for (c in listOfNotNull(own, mate?.takeIf { companion?.attached == true })) drawParts(shadowProgram, c) { it != PartKind.STROBES && it != PartKind.NOZZLE_GLOW && it != PartKind.COCKPIT && (it != PartKind.PYLON || airLaunch) && (it != PartKind.FLAP_PLUG || !airLaunch) }
             GLES30.glDisable(GLES30.GL_STENCIL_TEST)
@@ -638,6 +687,14 @@ class SceneRenderer : GLSurfaceView.Renderer {
             setMatrices(litProgram)
             sceneryMesh.draw()
             if (nearField) buildingsMesh.draw()
+        }
+        if ((Meshes.SOCK_AT - eye).length() < 5000.0) {
+            // It streams out level in 15 knots, and hangs down in none.
+            val kt = weather.windKt * (1 + 0.6 * weather.turbulence * sin(t.timeS * 1.7) * sin(t.timeS * 0.61))
+            val droop = Math.toRadians(80 * (1 - kt / 15).coerceIn(0.03, 1.0))
+            worldModel(Meshes.SOCK_AT - eye, Quat.fromEuler(0.0, -droop, Math.toRadians(weather.windFromDeg + 180 + 4 * weather.turbulence * sin(t.timeS * 2.3))))
+            setMatrices(litProgram)
+            sockMesh.draw()
         }
 
         challenge?.gates?.let { gates ->
@@ -706,6 +763,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
         GLES30.glUniformMatrix4fv(loc(skyProgram, "uInvViewProj"), 1, false, invViewProj, 0)
         GLES30.glUniform1i(loc(skyProgram, "uNoise"), 1)
         GLES30.glUniform2f(loc(skyProgram, "uCamEn"), eye.y.toFloat(), eye.x.toFloat())
+        GLES30.glUniform2f(loc(skyProgram, "uHigh"), sky.cirrus.toFloat(), ((1 - sky.veiled).coerceAtLeast(0.0)).toFloat())
         atmosphere(skyProgram)
         skyMesh.draw()
 
@@ -713,8 +771,22 @@ class SceneRenderer : GLSurfaceView.Renderer {
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
 
+        if (weather.layer > 0) {
+            GLES30.glUseProgram(deckProgram)
+            atmosphere(deckProgram)
+            GLES30.glUniform1i(loc(deckProgram, "uNoise"), 1)
+            GLES30.glUniformMatrix4fv(loc(deckProgram, "uViewProj"), 1, false, viewProj, 0)
+            GLES30.glUniform1f(loc(deckProgram, "uReach"), reach.toFloat())
+            GLES30.glUniform1f(loc(deckProgram, "uHeight"), sky.deckHeight.toFloat())
+            GLES30.glUniform4f(loc(deckProgram, "uDeck"), floorMod(eye.y - drift.y, Overcast.PERIOD).toFloat(), floorMod(eye.x - drift.x, Overcast.PERIOD).toFloat(), weather.layer.toFloat(), if (sky.above) 1f else 0f)
+            deckMesh.draw()
+        }
+
+        val lift = weather.baseM - 2000
         GLES30.glUseProgram(cloudProgram)
         atmosphere(cloudProgram)
+        GLES30.glUniform3f(loc(cloudProgram, "uDeckAt"), sky.deckHeight.toFloat(), smoothstep(0.1, 0.6, weather.layer).toFloat(), if (sky.above) 1f else -1f)
+        GLES30.glUniform1f(loc(cloudProgram, "uDark"), (if (sky.above) (if (weather.thunder) 0.14 else 0.0) else 0.5 * sky.dark).toFloat())
         GLES30.glUniformMatrix4fv(loc(cloudProgram, "uView"), 1, false, view, 0)
         GLES30.glUniformMatrix4fv(loc(cloudProgram, "uProj"), 1, false, proj, 0)
         GLES30.glUniform1i(loc(cloudProgram, "uNoise"), 1)
@@ -722,28 +794,35 @@ class SceneRenderer : GLSurfaceView.Renderer {
         Matrix.multiplyMV(sunView, 0, view, 0, floatArrayOf(light.sun[0], light.sun[1], light.sun[2], 0f), 0)
         GLES30.glUniform3f(loc(cloudProgram, "uSunView"), sunView[0], sunView[1], sunView[2])
         val tile = Meshes.CLOUD_TILE_M
-        val tx = floor(eye.x / tile)
-        val ty = floor(eye.y / tile)
+        val tx = floor((eye.x - drift.x) / tile)
+        val ty = floor((eye.y - drift.y) / tile)
+        // Fair-weather clouds are 2 km deep at most; storms reach far above them.
+        val middle = lift + if (weather.thunder) 2000 + Storms.HEIGHT_M / 2 else 2800.0
+        val beyond = if (weather.thunder) Storms.HEIGHT_M else 1500.0
         val tiles = if (altitude > 5000 && FlightSession.settings.graphics != Graphics.LOW) 2 else 1
         // Far to near, tiles and the puffs in them, by the way the camera faces.
         val facing = Math.floorMod(round(atan2(cam.forward.y, cam.forward.x) / (2 * PI) * Meshes.CLOUD_VIEWS).toInt(), Meshes.CLOUD_VIEWS)
-        val corners = (-tiles..tiles).flatMap { i -> (-tiles..tiles).map { j -> Vec3((tx + i) * tile, (ty + j) * tile, 0.0) - eye } }
+        val corners = (-tiles..tiles).flatMap { i -> (-tiles..tiles).map { j -> Vec3((tx + i) * tile + drift.x, (ty + j) * tile + drift.y, -lift) - eye } }
         for (corner in corners.sortedByDescending { it.x * cam.forward.x + it.y * cam.forward.y }) {
             // Most tiles are behind the camera or off to the side.
-            if (!visible(corner + Vec3(tile / 2, tile / 2, -2800.0), 0.75 * tile + 1500.0, cam)) continue
+            if (!visible(corner + Vec3(tile / 2, tile / 2, lift - middle), 0.75 * tile + beyond, cam)) continue
             worldModel(corner, Quat.IDENTITY)
             GLES30.glUniformMatrix4fv(loc(cloudProgram, "uModel"), 1, false, model, 0)
-            cloudMesh.draw(facing, Meshes.CLOUD_VIEWS)
+            cloudMesh?.draw(facing, Meshes.CLOUD_VIEWS)
         }
 
-        fun ribbons(floats: Int, colour: FloatArray) {
+        fun ribbons(floats: Int, colour: FloatArray, haze: Float = 1f) {
             if (floats == 0) return
             trailMesh.update(trailData, floats)
             GLES30.glUseProgram(trailProgram)
             atmosphere(trailProgram)
+            if (haze != 1f) GLES30.glUniform1f(loc(trailProgram, "uFogDensity"), light.haze * haze)
             GLES30.glUniform3fv(loc(trailProgram, "uColour"), 1, colour, 0)
             GLES30.glUniformMatrix4fv(loc(trailProgram, "uViewProj"), 1, false, viewProj, 0)
             trailMesh.draw()
+        }
+        sky.strike?.takeIf { it.bolt.isNotEmpty() }?.let {
+            ribbons(Lightning.build(it, eye, trailData), BOLT, haze = 0.2f)
         }
         ribbons(trails.build(eye, t.timeS, trailData), VAPOUR)
         if (mate != null) ribbons(companionTrails.build(eye, t.timeS, trailData), VAPOUR)
@@ -779,8 +858,22 @@ class SceneRenderer : GLSurfaceView.Renderer {
             GLES30.glUniform1i(loc(litProgram, "uUnlit"), 0)
         }
 
+        if (sky.rain > 0.02) {
+            // The fly-by and tower cameras stand still; the others go with the aircraft.
+            val moving = if (cameraView == CameraView.FLYBY || cameraView == CameraView.TOWER) Vec3.ZERO else t.velocity
+            GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+            val g2 = 1.25f * (light.horizon[0] + light.horizon[1] + light.horizon[2]) / 3
+            ribbons(Rain.build(sky.rain, eye, eye + cam.forward * 15.0, moving, t.wind, t.timeS, trailData), floatArrayOf(g2, g2 * 1.01f, g2 * 1.03f))
+        }
+
         GLES30.glDisable(GLES30.GL_BLEND)
         GLES30.glDepthMask(true)
+    }
+
+    /** Where the wind and the weather have put the clouds, for CLOUD_SHADE_GLSL. */
+    private fun cloudsAt(program: Int) {
+        val m = Meshes.CLOUD_TILE_M
+        GLES30.glUniform3f(loc(program, "uCloudsAt"), floorMod(sky.drift.y, m).toFloat(), floorMod(sky.drift.x, m).toFloat(), (sky.weather.baseM - 2000).toFloat())
     }
 
     /**
@@ -858,6 +951,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, cloudMap)
         GLES30.glUniform1i(loc(terrainProgram, "uClouds"), 0)
+        cloudsAt(terrainProgram)
         GLES30.glUniformMatrix4fv(loc(terrainProgram, "uViewProj"), 1, false, viewProj, 0)
         if (stencil) {
             GLES30.glEnable(GLES30.GL_STENCIL_TEST)

@@ -1140,6 +1140,12 @@ internal object Cockpits {
         pen.text(range.toString(), r * 0.94, -r * 0.70, h, white, 1)
         pen.text("GS", -r * 0.94, r * 0.72, h * 0.8, faint, -1)
         pen.text(t.groundKt.roundToInt().toString(), -r * 0.94, r * 0.89, h, white, -1)
+        // The wind up here: where it is from over how strong it is.
+        val wind = kotlin.math.hypot(t.wind.x, t.wind.y) * 1.943844
+        if (wind > 0.5) {
+            pen.text("WIND", r * 0.94, r * 0.72, h * 0.8, faint, 1)
+            pen.text("%03d/%02d".figures(Math.toDegrees(atan2(-t.wind.y, -t.wind.x)).roundToInt().mod(360), wind.roundToInt()), r * 0.94, r * 0.89, h, white, 1)
+        }
     }
 
     private val RANGES = intArrayOf(5, 10, 20, 40, 80, 160, 320, 640)

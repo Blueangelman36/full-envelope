@@ -18,7 +18,7 @@ class AirLaunchTest {
         }
     }
 
-    private fun mated(spec: AircraftSpec) = FlightSim(spec).also { it.reset(StartPoint.MATED) }
+    private fun mated(spec: AircraftSpec, weather: Weather = Weather.STILL) = FlightSim(spec).also { it.air.weather = weather; it.reset(StartPoint.MATED) }
 
     @Test
     fun theRocketPlaneRidesOnTheWingUntilItIsDropped() {
@@ -44,15 +44,26 @@ class AirLaunchTest {
      */
     @Test
     fun itFallsClearOfTheBomber() {
+        clearOfTheBomber(Weather.STILL, "calm")
+    }
+
+    /** With the wind across them and gusts from the first moment, the way down must still be clear. */
+    @Test
+    fun itFallsClearInRoughAirToo() {
+        for (from in listOf(270.0, 90.0)) clearOfTheBomber(Weather(windKt = 20.0, windFromDeg = from, turbulence = 0.75), "severe, wind from %.0f".format(from))
+    }
+
+    private fun clearOfTheBomber(weather: Weather, air: String) {
         val spec = Aircraft.rocketPlane
-        for ((name, input) in listOf(
+        for ((how, input) in listOf(
             "hands off" to PilotInput(),
             "stick back" to PilotInput(pitch = 1.0),
             "stick back, throttle open" to PilotInput(pitch = 1.0, throttle = 1.0),
             "rolling left, towards the body" to PilotInput(roll = -1.0),
             "rolling right, towards the engines" to PilotInput(roll = 1.0),
         )) {
-            val s = mated(spec)
+            val name = "$air, $how"
+            val s = mated(spec, weather)
             s.fly(1.0) { input }
             s.drop()
             assertFalse(s.telemetry().canDrop)

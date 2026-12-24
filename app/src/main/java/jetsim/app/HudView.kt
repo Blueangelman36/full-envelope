@@ -27,10 +27,13 @@ import jetsim.physics.MountainRun
 import jetsim.physics.PilotInput
 import jetsim.physics.StartPoint
 import jetsim.physics.Telemetry
+import jetsim.physics.Weather
+import jetsim.physics.WeatherKind
 import jetsim.render.AirportSight
 import jetsim.render.GlassSight
 import jetsim.render.Mark
 import jetsim.render.SkySight
+import jetsim.render.TimeOfDay
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
@@ -68,10 +71,13 @@ class HudView(
 ) : View(context) {
 
     private enum class Action { GEAR, FLAPS, BRAKE, SPEEDBRAKE, VIEW, DROP, MENU }
-    private enum class Page { MAIN, SETTINGS, AIRCRAFT, CHALLENGES }
+    private enum class Page { MAIN, SETTINGS, AIRCRAFT, CHALLENGES, ENVIRONMENT }
     private class Button(val action: Action, val rect: RectF)
-    private class MenuItem(val label: String, val rect: RectF, val onTap: () -> Unit)
-    private class Entry(val label: String, val highlight: Boolean = false, val onTap: () -> Unit)
+    private class MenuItem(val label: String, val rect: RectF, val slide: Slide?, val onTap: () -> Unit)
+    /** @property slide makes it a bar to drag instead of a button to tap */
+    private class Entry(val label: String, val highlight: Boolean = false, val slide: Slide? = null, val onTap: () -> Unit = {})
+    /** A bar filled to [share] of its length, 0 to 1; [to] gives the settings with it set to another share. */
+    private class Slide(val share: Double, val to: (Double) -> Settings)
 
     // Controls state (UI thread only)
     private var throttle = 0.0
@@ -81,6 +87,9 @@ class HudView(
     private var throttlePointer = -1
     private var stickPointer = -1
     private var firePointer = -1
+    /** The finger on a bar in the menu, and the bar. */
+    private var slidePointer = -1
+    private var sliding: MenuItem? = null
     private var stickOriginX = 0f
     private var stickOriginY = 0f
     private var stickX = 0.0
@@ -279,6 +288,7 @@ class HudView(
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> up(e, id)
             MotionEvent.ACTION_CANCEL -> {
+                endSlide()
                 throttlePointer = -1; stickPointer = -1; firePointer = -1; stickX = 0.0; stickY = 0.0
                 camPointer = -1; camPointer2 = -1
             }
@@ -313,7 +323,13 @@ class HudView(
 
     private fun down(e: MotionEvent, id: Int, x: Float, y: Float) {
         if (FlightSession.paused) {
-            menuItems.firstOrNull { it.rect.contains(x, y) }?.onTap?.invoke()
+            val item = menuItems.firstOrNull { it.rect.contains(x, y) } ?: return
+            if (item.slide == null) item.onTap()
+            else if (slidePointer < 0) {
+                slidePointer = id
+                sliding = item
+                slideTo(x)
+            }
             return
         }
         if (inDogfight && RectF(fireRect()).apply { inset(-unit * 0.6f, -unit * 0.6f) }.contains(x, y)) {
@@ -350,7 +366,23 @@ class HudView(
         }
     }
 
+    /** Sets what the bar under the finger sets. It is saved when the finger lifts, not at every step. */
+    private fun slideTo(x: Float) {
+        val item = sliding ?: return
+        val inset = item.rect.height() * 0.3f
+        val share = ((x - item.rect.left - inset) / (item.rect.width() - 2 * inset)).toDouble().coerceIn(0.0, 1.0)
+        item.slide?.let { FlightSession.settings = it.to(share) }
+    }
+
+    private fun endSlide() {
+        if (slidePointer < 0) return
+        slidePointer = -1
+        sliding = null
+        settings.save(prefs)
+    }
+
     private fun move(id: Int, x: Float, y: Float) {
+        if (id == slidePointer) slideTo(x)
         if (id == camPointer && camPointer2 < 0) {
             val dx = x - camLastX
             val dy = y - camLastY
@@ -375,6 +407,7 @@ class HudView(
     }
 
     private fun up(e: MotionEvent, id: Int) {
+        if (id == slidePointer) endSlide()
         if (id == camPointer2) {
             camPointer2 = -1
             // Carry on dragging with the remaining finger from where it is now.
@@ -452,6 +485,7 @@ class HudView(
     fun onBack() {
         when {
             !FlightSession.paused -> openMenu()
+            page == Page.ENVIRONMENT -> page = Page.SETTINGS
             page != Page.MAIN -> page = Page.MAIN
             else -> host.exit()
         }
@@ -641,7 +675,11 @@ class HudView(
         }
         if (t.trueKt > 30) {
             // Where the aircraft is really going, held at the edge of the glass if that is off it.
-            val p = g.way(g.offNose(-t.alphaDeg.coerceIn(-7.0, 8.5), t.betaDeg.coerceIn(-9.0, 9.0)))
+            // Over the ground, so in a crosswind it stands beside the nose, over where you will arrive.
+            val way = t.attitude.inverseRotate(t.velocity)
+            val below = Math.toDegrees(kotlin.math.atan2(way.z, max(way.x, 1.0)))
+            val aside = Math.toDegrees(kotlin.math.atan2(way.y, max(way.x, 1.0)))
+            val p = g.way(g.offNose(-below.coerceIn(-7.0, 8.5), aside.coerceIn(-7.0, 7.0)))
             if (p != null) {
                 val x = px(p[0]); val y = py(p[1]); val r = ppd * 0.55f
                 canvas.drawCircle(x, y, r, line)
@@ -834,7 +872,10 @@ class HudView(
      */
     private fun drawAirportPointer(canvas: Canvas, t: Telemetry, a: AirportSight, y: Float) {
         val turn = ((a.bearingDeg - t.headingDeg + 540.0) % 360.0) - 180.0
-        val words = "AIRPORT " + distance(a.distanceM)
+        // With the wind there, as a tower gives it: where from, and how strong.
+        val w = settings.weather
+        val wind = if (w.windKt < 0.5 || FlightSession.challenge != null) "" else " · WIND %03d/%.0f".format(w.windFromDeg.roundToInt().let { if (it % 360 == 0) 360 else it }, if (settings.units == Units.METRIC) w.windKt * KMH_PER_KT else w.windKt)
+        val words = "AIRPORT " + distance(a.distanceM) + wind
         val size = baseText * 0.75f
         text.textSize = size
         val x = width / 2f - text.measureText(words) / 2
@@ -1145,6 +1186,7 @@ class HudView(
         val title = when {
             page == Page.SETTINGS -> "SETTINGS"
             page == Page.AIRCRAFT -> "AIRCRAFT"
+            page == Page.ENVIRONMENT -> "ENVIRONMENT"
             page == Page.CHALLENGES -> "CHALLENGES"
             challenge?.finished == true -> result
             t.crashed && challenge?.yours == 0.0 -> "SHOT DOWN"
@@ -1158,6 +1200,7 @@ class HudView(
             Page.SETTINGS -> settingsEntries()
             Page.AIRCRAFT -> aircraftEntries()
             Page.CHALLENGES -> challengeEntries()
+            Page.ENVIRONMENT -> environmentEntries()
         }
         menuItems.clear()
         val colW = min(width * 0.42f, unit * 26f)
@@ -1172,9 +1215,23 @@ class HudView(
             val x = left + (i / rows) * (colW + gap)
             val y = top + (i % rows) * (rowH + gap)
             val rect = RectF(x, y, x + colW, y + rowH)
-            menuItems += MenuItem(entry.label, rect, entry.onTap)
+            menuItems += MenuItem(entry.label, rect, entry.slide, entry.onTap)
             fill.color = if (entry.highlight) Color.argb(190, 90, 64, 10) else Color.argb(170, 30, 50, 70)
             canvas.drawRoundRect(rect, unit * 0.4f, unit * 0.4f, fill)
+            entry.slide?.let {
+                // The filled part, and a grip at its end: this one is dragged, not tapped.
+                val inset = rowH * 0.3f
+                val end = rect.left + inset + (rect.width() - 2 * inset) * it.share.toFloat()
+                fill.color = Color.argb(190, 52, 86, 104)
+                canvas.save()
+                canvas.clipRect(rect.left, rect.top, end, rect.bottom)
+                canvas.drawRoundRect(rect, unit * 0.4f, unit * 0.4f, fill)
+                canvas.restore()
+                fill.color = hudColor
+                // In two halves, clear of the words between them.
+                canvas.drawRect(end - unit * 0.14f, rect.top, end + unit * 0.14f, rect.top + rowH * 0.24f, fill)
+                canvas.drawRect(end - unit * 0.14f, rect.bottom - rowH * 0.24f, end + unit * 0.14f, rect.bottom, fill)
+            }
             line.color = if (entry.highlight) amberColor else hudColor
             canvas.drawRoundRect(rect, unit * 0.4f, unit * 0.4f, line)
             label(canvas, entry.label, rect.centerX(), rect.centerY() + unit * 0.3f, size = baseText * 0.95f,
@@ -1184,7 +1241,8 @@ class HudView(
 
         var y = min(top + rows * (rowH + gap) + unit, height - margin - unit * 2.4f)
         val note = when (page) {
-            Page.CHALLENGES -> "Both are flown in the stealth fighter. Your best times are kept on this phone."
+            Page.CHALLENGES -> "Both are flown in the stealth fighter, in still, fair weather. Your best times are kept on this phone."
+            Page.ENVIRONMENT -> if (challenge != null) "The challenges are always flown in still, fair weather; this is for your other flights." else runwayWind(settings.weather)
             Page.MAIN -> challenge?.kind?.how ?: "Tilt to fly · drag the picture to move the camera · Back again to quit."
             Page.SETTINGS -> "Lower graphics draw the 3D picture at lower resolution; the HUD stays sharp."
             Page.AIRCRAFT -> FlightSession.sim.spec.let { "${it.name}: ${it.description}" }
@@ -1237,14 +1295,65 @@ class HudView(
         Entry(k.label + (best(k)?.let { " · best ${clock(it.toDouble())}" } ?: "")) { startChallenge(k) }
     } + Entry("Back") { page = Page.MAIN }
 
+    private fun environmentEntries(): List<Entry> {
+        val s = settings
+        val w = s.weather
+        val metric = s.units == Units.METRIC
+        /** A bar from [from] to [to] in steps of [step]; [set] takes the weather and a new value. */
+        fun bar(name: String, value: Double, from: Double, to: Double, step: Double, set: (Weather, Double) -> Weather) = Entry(name, slide = Slide((value - from) / (to - from)) { share ->
+            settings.copy(weather = set(settings.weather, from + (share * (to - from) / step).roundToInt() * step))
+        })
+        fun words(v: Double, vararg names: String) = if (v <= 0.0) "none" else names[(v * names.size).toInt().coerceAtMost(names.size - 1)]
+        val kind = WeatherKind.of(w)
+        val height = if (metric) "%,.0f m".format((w.baseM / 50).roundToInt() * 50.0) else "%,.0f ft".format((w.baseM / M_PER_FT / 100).roundToInt() * 100.0)
+        val wind = if (w.windKt < 0.5) "calm" else if (metric) "%.0f km/h".format(w.windKt * KMH_PER_KT) else "%.0f kt".format(w.windKt)
+        val from = compass(w.windFromDeg)
+        return listOf(
+            Entry("Weather: ${kind?.label ?: "your own"}") {
+                val next = WeatherKind.entries.let { it[((kind?.ordinal ?: -1) + 1) % it.size] }
+                change(s.copy(weather = next.weather))
+            },
+            Entry("Time of day: ${timeOfDay(s.hour)}", slide = Slide((s.hour - TimeOfDay.FIRST) / (TimeOfDay.LAST - TimeOfDay.FIRST)) { share ->
+                settings.copy(hour = TimeOfDay.FIRST + (share * (TimeOfDay.LAST - TimeOfDay.FIRST) * 2).roundToInt() / 2.0)
+            }),
+            bar("Cloud cover: ${(w.cover * 100).roundToInt()}%", w.cover, 0.0, 1.0, 0.05) { x, v -> x.covered(v) },
+            bar("Cloud height: $height", w.baseM, Settings.MIN_BASE_M, Settings.MAX_BASE_M, if (metric) 100.0 else 500 * M_PER_FT) { x, v -> x.copy(baseM = v.coerceAtMost(Settings.MAX_BASE_M)) },
+            bar("Rain: ${words(w.rain, "light", "moderate", "heavy")}", w.rain, 0.0, 1.0, 0.1) { x, v -> x.raining(v) },
+            Entry(if (w.thunder) "Thunderstorms: on" else "Thunderstorms: off") { change(s.copy(weather = w.thundering(!w.thunder))) },
+            bar("Wind speed: $wind", w.windKt, 0.0, Settings.MAX_WIND_KT, 1.0) { x, v -> x.copy(windKt = v) },
+            bar("Wind from: $from", w.windFromDeg, 0.0, 350.0, 10.0) { x, v -> x.copy(windFromDeg = v) },
+            bar("Turbulence: ${words(w.turbulence, "light", "light to moderate", "moderate", "severe")}", w.turbulence, 0.0, 1.0, 0.05) { x, v -> x.copy(turbulence = v) },
+            Entry("Back") { page = Page.SETTINGS },
+        )
+    }
+
+    private fun timeOfDay(hour: Double) = "%d:%02d".format(hour.toInt(), ((hour % 1) * 60).roundToInt())
+
+    /** 330 as "330° NW": north is 360 in aviation, never 000. */
+    private fun compass(deg: Double): String {
+        val names = arrayOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
+        val d = deg.roundToInt().mod(360)
+        return "%03d° %s".format(if (d == 0) 360 else d, names[(d / 45.0).roundToInt() % 8])
+    }
+
+    /** What the wind means for a take-off or landing: the runway points due north. */
+    private fun runwayWind(w: Weather): String {
+        if (w.windKt < 0.5) return "No wind on the runway. The weather changes at once, and this flight carries on in it."
+        val (ahead, right) = w.onRunway()
+        fun kt(v: Double) = if (settings.units == Units.METRIC) "%.0f km/h".format(abs(v) * KMH_PER_KT) else "%.0f kt".format(abs(v))
+        val along = if (abs(ahead) < 0.5) "no headwind" else if (ahead > 0) "headwind ${kt(ahead)}" else "tailwind ${kt(ahead)}"
+        val across = if (abs(right) < 0.5) "no crosswind" else "crosswind ${kt(right)} from the ${if (right > 0) "right" else "left"}"
+        return "On the runway: $along, $across. The wind is stronger higher up."
+    }
+
     private fun settingsEntries(): List<Entry> {
         val s = settings
         return listOf(
+            Entry("Environment: ${WeatherKind.of(s.weather)?.label ?: "your own weather"}, ${timeOfDay(s.hour)}") { page = Page.ENVIRONMENT },
             Entry(if (s.touchStick) "Controls: touch stick" else "Controls: tilt") { change(s.copy(touchStick = !s.touchStick)) },
             Entry(if (s.invertPitch) "Pitch: inverted" else "Pitch: normal") { change(s.copy(invertPitch = !s.invertPitch)) },
             Entry("Tilt sensitivity: ${s.tiltSensitivity.label}") { change(s.copy(tiltSensitivity = s.tiltSensitivity.next())) },
             Entry("Graphics: ${s.graphics.label}") { change(s.copy(graphics = s.graphics.next())) },
-            Entry("Time of day: ${s.timeOfDay.label}") { change(s.copy(timeOfDay = s.timeOfDay.next())) },
             Entry("Units: ${s.units.label}") { change(s.copy(units = s.units.next())) },
             Entry(if (s.showAirport) "Airport marker: on" else "Airport marker: off") { change(s.copy(showAirport = !s.showAirport)) },
             Entry(if (s.outsideSymbols) "Flight symbols outside: on" else "Flight symbols outside: off") { change(s.copy(outsideSymbols = !s.outsideSymbols)) },

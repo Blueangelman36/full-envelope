@@ -3,6 +3,7 @@ package jetsim.render
 import jetsim.physics.FlightSim
 import jetsim.physics.Terrain
 import jetsim.physics.Vec3
+import jetsim.physics.Storms
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -10,6 +11,8 @@ import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
@@ -305,10 +308,43 @@ object Meshes {
             m.cylinder(Vec3(x, 138.0, 0.0), Vec3(x, 138.0, -20.0), 0.25, concrete, 8)
             m.box(Vec3(x, 137.4, -20.0), Vec3(2.2, 0.3, 0.5), light)
         }
-        // Windsock.
+        // The windsock's pole; the sock turns, so it is drawn by itself.
         m.cylinder(Vec3(420.0, 62.0, 0.0), Vec3(420.0, 62.0, -7.0), 0.12, white, 8)
-        for (k in 0..3) m.cylinder(Vec3(420.0 - k, 62.0, -6.6 + 0.12 * k * k), Vec3(419.0 - k, 62.0, -6.6 + 0.12 * (k + 1) * (k + 1)), 0.55 - 0.08 * k, if (k % 2 == 0) rgb(0.95f, 0.38f, 0.08f) else white, 10)
         return m.build()
+    }
+
+    /** Where the windsock hangs on its pole. */
+    val SOCK_AT = Vec3(420.0, 62.0, -6.6)
+
+    /** The windsock, streaming along +x from its ring; the tip sags a little. */
+    fun windsock(): FloatArray {
+        val m = MeshBuilder()
+        for (k in 0..3) m.cylinder(Vec3(k.toDouble(), 0.0, 0.05 * k * k), Vec3(k + 1.0, 0.0, 0.05 * (k + 1) * (k + 1)), 0.55 - 0.08 * k, if (k % 2 == 0) rgb(0.95f, 0.38f, 0.08f) else rgb(0.93f, 0.93f, 0.91f), 10)
+        return m.build()
+    }
+
+    /** A disc of radius 1 for the layer of cloud: rings each a third wider than the last, so near and far are alike in the picture. */
+    fun deckDisc(): Pair<FloatArray, ShortArray> {
+        val round = 48
+        val rings = 33
+        val at = ArrayList<Float>()
+        val idx = ArrayList<Short>()
+        for (k in 0 until rings) for (s in 0 until round) {
+            val r = 1.35.pow(k - (rings - 1))
+            val a = 2 * PI * s / round
+            at += (r * cos(a)).toFloat(); at += (r * sin(a)).toFloat()
+        }
+        at += 0f; at += 0f
+        val middle = rings * round
+        for (s in 0 until round) {
+            val t = (s + 1) % round
+            idx += listOf(middle, s, t).map { it.toShort() }
+            for (k in 0 until rings - 1) {
+                val i = k * round
+                idx += listOf(i + s, i + round + s, i + round + t, i + s, i + round + t, i + t).map { it.toShort() }
+            }
+        }
+        return Pair(at.toFloatArray(), idx.toShortArray())
     }
 
     /**
@@ -429,10 +465,21 @@ object Meshes {
      * repeats it around the camera. Mostly small fair-weather clouds, some broad ones and a
      * few that tower. Each is a heap of camera-facing puffs on a flat base, four vertices a
      * puff; see Shaders.CLOUD_VS.
+     *
+     * [cover] is how much of the sky is cloud: none at 0, the number above at 0.3, more up to a half.
+     * Past that a layer covers the sky (DECK_VS) and hides most of them, so there are fewer again.
+     * More cover keeps the clouds of less and adds to them. With [storms], the towers of [Storms] too.
      */
-    fun cloudTile(): FloatArray {
+    fun cloudTile(cover: Double = 0.3, storms: Boolean = false): FloatArray {
         val out = ArrayList<Float>()
-        val rnd = Random(1903)
+        var rnd = Random(1903)
+        val many = if (cover <= 0.5) cover / 0.3 else 1.67 - 1.0 * min(1.0, (cover - 0.5) / 0.3)
+        var wanted = true
+        fun puff(n: Double, e: Double, base: Double, rise: Double, r: Double, k: Int, lump: Vec3) {
+            for ((s, t) in listOf(-1f to -1f, 1f to -1f, 1f to 1f, -1f to 1f)) {
+                out += listOf(n.toFloat(), e.toFloat(), -(base + rise).toFloat(), s, t, r.toFloat(), (k % 64) / 64f + 0.004f, rise.toFloat(), lump.x.toFloat(), lump.y.toFloat(), lump.z.toFloat())
+            }
+        }
         fun cloud(size: Double, height: Double, puffs: Int) {
             val cx = rnd.nextDouble(0.0, CLOUD_TILE_M)
             val cy = rnd.nextDouble(0.0, CLOUD_TILE_M)
@@ -453,14 +500,29 @@ object Meshes {
                 val n = cx + (u * cos(turn) - v * sin(turn)) * size
                 val e = cy + (u * sin(turn) + v * cos(turn)) * size
                 val lump = Vec3((n - cx) / size, (e - cy) / size, -(rise / (height + size * 0.2) - 0.25) * 1.3)
-                for ((s, t) in listOf(-1f to -1f, 1f to -1f, 1f to 1f, -1f to 1f)) {
-                    out += listOf(n.toFloat(), e.toFloat(), -(base + rise).toFloat(), s, t, r.toFloat(), (it % 64) / 64f + 0.004f, rise.toFloat(), lump.x.toFloat(), lump.y.toFloat(), lump.z.toFloat())
-                }
+                if (wanted) puff(n, e, base, rise, r, it, lump)
             }
         }
-        repeat(34) { cloud(rnd.nextDouble(260.0, 560.0), rnd.nextDouble(90.0, 260.0), rnd.nextInt(9, 15)) }
-        repeat(17) { cloud(rnd.nextDouble(650.0, 1250.0), rnd.nextDouble(280.0, 620.0), rnd.nextInt(20, 32)) }
-        repeat(4) { cloud(rnd.nextDouble(1300.0, 1900.0), rnd.nextDouble(1100.0, 1900.0), rnd.nextInt(48, 64)) }
+        for (more in 0..1) {
+            if (more == 1) rnd = Random(1904)
+            fun some(n: Int, make: () -> Unit) = repeat(n) { wanted = it < Math.round((many - more) * n); make() }
+            some(34) { cloud(rnd.nextDouble(260.0, 560.0), rnd.nextDouble(90.0, 260.0), rnd.nextInt(9, 15)) }
+            some(17) { cloud(rnd.nextDouble(650.0, 1250.0), rnd.nextDouble(280.0, 620.0), rnd.nextInt(20, 32)) }
+            some(4) { cloud(rnd.nextDouble(1300.0, 1900.0), rnd.nextDouble(1100.0, 1900.0), rnd.nextInt(48, 64)) }
+        }
+        if (storms) for (s in Storms.ALL) repeat(92) {
+            // Few and big: they lie one behind another, and each is a layer more to draw (190 added 20 to 30 ms a frame on a laptop, these 13 to 17).
+            // A column narrowing a little to two thirds of its height, under a wide flat anvil blown downwind.
+            val anvil = it >= 60
+            val up = if (anvil) rnd.nextDouble(0.86, 0.96) else (it / 60.0) * 0.88
+            val wide = s.radius * if (anvil) 1.9 else (0.95 - 0.42 * up)
+            val a = rnd.nextDouble(0.0, 2 * PI)
+            val d = sqrt(rnd.nextDouble(if (anvil) 0.15 else 0.5, 1.0))
+            val r = s.radius * (if (anvil) rnd.nextDouble(0.38, 0.54) * (1.15 - 0.45 * d) else rnd.nextDouble(0.30, 0.42))
+            val n = wide * d * cos(a) + if (anvil) -0.5 * s.radius else 0.0
+            val e = wide * d * sin(a) + if (anvil) 0.3 * s.radius else 0.0
+            puff(s.north + n, s.east + e, 2000.0, up * Storms.HEIGHT_M + r * 0.4, r, it, Vec3(d * cos(a) * 0.9, d * sin(a) * 0.9, if (anvil) -0.55 else 0.05))
+        }
         return out.toFloatArray()
     }
 

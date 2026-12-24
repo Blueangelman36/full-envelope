@@ -14,7 +14,7 @@ model with moving parts: a stealth fighter, a swing-wing bomber, a flying-wing b
 Mach 3 reconnaissance jet, a Mach 3 bomber with folding wingtips, a heavy bomber and a rocket
 plane that drops from under the heavy bomber's wing and reaches the edge of space. An airfield in farmland, with hills, lakes and a mountain range; tilt or
 touch controls, a cockpit with working instruments for each aircraft, five camera views you can move; two challenges (a mountain course
-and a dogfight); other aircraft in the sky if you want them; a settings page; and the app tells
+and a dogfight); other aircraft in the sky if you want them; wind, turbulence and weather you set yourself; a settings page; and the app tells
 you when a new version is out. See [the plan](#plan).
 
 ## Install it (easiest way)
@@ -103,6 +103,31 @@ can watch this repository's Releases page and install new versions for you.
 - Prefer thumbs? **MENU → Settings → Controls** switches to a touch stick: drag anywhere on
   the right half of the screen. (The camera then moves from the left half.)
 
+### Weather (MENU → Settings → Environment)
+
+Tap **Weather** for a ready-made sky, or drag the bars to make your own. It changes at once, also in
+the middle of a flight (the wind takes a few seconds), and is kept between launches.
+
+| Setting | Range | What it does |
+|---|---|---|
+| Weather | clear, fair, cloudy, rain, thunderstorm | Sets everything below except the time. It reads **your own** once you change something. |
+| Time of day | 6:30 to 20:00, by the half hour | Where the sun is, and the colour of the light. It stands still while you fly. There is no night yet: the runway and cockpits have no lights for it. |
+| Cloud cover | 0 to 100% | Up to half, more and more separate clouds; past that, a layer closes over them. |
+| Cloud height | 1,000 to 15,000 ft | The clouds' base above the runway. The mountains reach 10,800 ft, so low cloud hides them. |
+| Rain | none to heavy | Cuts the view to about 5 km when heavy, and makes the brakes weaker. Rain and thunder bring cloud with them. |
+| Thunderstorms | on, off | Towers to about 34,000 ft, with lightning. Inside one the air rises at over 3,000 ft a minute; in the rain below, it sinks. None starts near the runway, but the wind moves them. |
+| Wind speed | 0 to 40 kt | At the runway; higher up it is stronger, about 1.4 times at 330 ft and 2.6 times at 30,000 ft. |
+| Wind from | every 10° | The runway points north (360°). The line under the bars says what that makes: headwind or tailwind, and crosswind. |
+| Turbulence | none to severe | Bumps, sharper the faster you fly. |
+
+A new installation starts with **fair**: a light 8-knot wind and slight bumps. **Clear** is nearly calm.
+The challenges are always flown in still, fair weather, so that best times can be compared.
+
+**Landing in a crosswind.** The wind is shown beside the airport marker, where from and how strong
+(**WIND 330/8**), and the windsock stands by the start of the runway. Steer so that the small
+circle, not the nose, is on the runway: the nose points a little into the wind. In the last 30 ft
+the rudder straightens the nose by itself, and it holds the jet straight as it rolls.
+
 ### The aircraft (MENU → Aircraft)
 
 Each is described by its class, with approximate public figures; none is a copy of a real
@@ -167,11 +192,11 @@ Tap a setting to change it; each is kept between launches.
 
 | Setting | Choices | What it does |
 |---|---|---|
+| Environment | | The time of day and the weather, on a page of their own: see [Weather](#weather-menu--settings--environment). |
 | Controls | tilt, touch stick | How you fly. |
 | Pitch | normal, inverted | Swaps nose up and nose down. |
 | Tilt sensitivity | low, normal, high | How far you tilt for full stick: 45°, 35° or 26° to roll, 32°, 25° or 19° to pitch. |
 | Graphics | High, Medium, Low | Medium and Low draw the 3D picture at 80% and 60% resolution (Low also draws fewer distant clouds, and leaves out the shadows an aircraft casts on itself). The HUD stays sharp. Try them if the picture stutters. |
-| Time of day | midday, evening, dusk, dawn | Where the sun is, and the colour of the light, sky and clouds. |
 | Units | knots and feet, km/h and metres | Speeds and heights on the HUD. Fuel is always kg. |
 | Airport marker | on, off | Shows where the airport is: its distance, which way to turn, and the runway outlined in the picture. Hidden during a challenge. |
 | Flight symbols outside | off, on | Draws the horizon, pitch lines and flight path over the chase and locked views, as on the head-up display. |
@@ -198,6 +223,11 @@ Tap a setting to change it; each is kept between launches.
   - Gravity weakens with height and with speed round the Earth: 2% less at Mach 3 and
     75,000 ft, 6% less at Mach 6.
   - Fly-by-wire: the stick commands pitch and roll rates, limited to 9 g.
+  - Wind and turbulence (`Weather.kt`): the wind grows with height as in the US military's
+    flying-qualities specification (MIL-F-8785C), and the gusts are that specification's Dryden
+    model: random, but of the right strength and size for the height. Lift, drag and the airspeed needle
+    follow the moving air, so an aircraft drifts, weathercocks and bumps by itself. Storms have
+    a strong draught up inside them and a weaker one down in the rain below.
 - **World** (`physics/Terrain.kt`): one height function for the whole world: flat around
   the airfield, rolling hills, lakes, and mountains up to about 3,300 m from 30 km out
   (always a range to the north-east). The flight model lands and crashes on it; the
@@ -220,7 +250,7 @@ Tap a setting to change it; each is kept between launches.
     colour at the horizon. From high up the horizon drops and the sky darkens, to black
     with a thin blue band along the horizon at 70 km. Streaks of ice cloud at 9.5 km. A touch
     of noise, less than one step of colour, keeps the sky from showing bands.
-  - Light (`Daylight.kt`): midday, evening, dusk or dawn, chosen in Settings. Distance turns hills
+  - Light (`Daylight.kt`): six hours of the day from dawn to dusk, and everything between them. Distance turns hills
     blue before it turns them pale, and a last step gives every colour the range a camera has:
     less colour, a little more contrast, no hard edge at white.
   - Cockpits (`Cockpit.kt`): three kinds (one big canopy, a framed canopy, a two-seat flight
@@ -240,10 +270,13 @@ Tap a setting to change it; each is kept between launches.
     tail number on each, the yellow NASA band on the rocket plane and the Mach 3 bomber, and
     everything in one dark or pale grey on those that would rather not be seen. The flying wing
     has only its wing marks. They are drawn as shapes, so they stay sharp close up.
+  - Weather (`Overhead.kt`): a layer of cloud you can fly up through, grey and dim below, white
+    inside, sunlit above; storm towers with anvils, lightning, rain that streaks past at speed; the clouds and
+    their shadows drift with the wind.
   - Cumulus with flat bases, small to towering, lit as whole clouds; contrails above about 25,000 ft; wingtip vapour in hard pulls; an
     afterburner plume with shock diamonds, soft edges and glowing nozzles.
   - Nothing is loaded from image files: every pattern is computed, so the whole app is
-    about 0.2 MB. Cloud tiles and scenery outside the picture are skipped.
+    under 0.3 MB. Cloud tiles and scenery outside the picture are skipped.
   - CI compiles every shader before building, since a shader error would only show on the
     phone.
 - **Phone** (`jetsim/app`): the gravity sensor for tilt, a HUD and controls drawn on top,
@@ -266,7 +299,7 @@ Tap a setting to change it; each is kept between launches.
 | 1 | In-app update check, settings, README polish | **done**: seen on the owner's phone |
 | 2 | Seven aircraft: stealth fighter, swing-wing bomber, flying-wing bomber, Mach 3 reconnaissance jet, Mach 3 bomber, heavy bomber, air-launched rocket plane | **built**: all pass the flight tests; flown on the owner's phone (0.1.32; the Mach 3 bomber and the wing drop in 0.1.34) |
 | 3 | Cockpit instruments, more camera views | cockpit instruments **built** (2026-12-23), not yet flown on a phone |
-| 4 | More airports, wind, turbulence, weather, failures (terrain, clouds and time of day came early) | |
+| 4 | More airports, night with lights, failures (terrain, clouds and time of day came early) | wind, turbulence and weather **built** (2026-12-23), not yet flown on a phone |
 
 ## What the tests check
 
@@ -316,7 +349,14 @@ hangs lower; the points that scrape or crash follow the model's outline to 0.45 
 wheels carry the right share of the weight, and the tail clears the runway at the take-off
 angle; and every triangle faces the way its normals point (until 2026-12-22 the right
 half of every aircraft was lit from the wrong side). Contrails and wingtip vapour are
-checked to stay joined to the aircraft and to fade in. `SceneryTest` checks the light at
+checked to stay joined to the aircraft and to fade in. `WeatherTest` checks the wind's growth
+with height, the gusts' strength against the specification, and a flight through the middle of a
+storm. Then every aircraft takes off, flies hands-off for 40 seconds and lands (the rocket plane only flies)
+in fair, cloudy, rainy and stormy weather, in 20 knots straight across from either side, and in
+severe turbulence. `OverheadTest` checks that more cover means more cloud, that storm towers stand
+where the air is rough, that the light never jumps or gets too dark from dawn to dusk in any
+weather, and that rain stays out of the cockpit. `SettingsTest` checks that the weather is remembered
+and that settings from older versions still load. `SceneryTest` checks the light at
 each time of day, that cloud shadows lie under their clouds, that clouds are drawn far to near
 from every side, that ground patterns repeat with the 48 km wrap, that the houses that stand up are the ones painted, that woods are as bright from
 afar as up close, that the parked aircraft stand on their wheels clear of everything on the
@@ -326,6 +366,21 @@ everything moved, and from the cockpit; CI keeps the pictures with each run as
 
 ## What is not verified
 
+- **The wind, turbulence and weather of 2026-12-23 have not been on a phone.** They were checked by the
+  tests and in pictures of the game's own renderer and HUD on a PC. How the bumps feel by tilt, whether a crosswind
+  landing is fair for a person, and whether the bars are easy to drag with a thumb are untried.
+  - Scripted landings in 20 knots across the runway ended up to 15 m off the middle (the runway is 45 m wide). In
+    severe turbulence, hands off, aircraft felt -0.1 to 2.8 g. Through the middle of a storm: -0.3 to
+    2.7 g, and up to 7,600 ft/min.
+  - The wind near the ground and the strength of the gusts follow the specification. How the wind grows above 1,000 ft,
+    the storms' draughts, how far you see in rain and the weaker brakes are this simulator's own
+    guesses. Rain doesn't make tyres skid, ice doesn't form, and lightning can't hit you.
+  - The rudder straightening the nose before touchdown is a help, not how all these aircraft do it.
+  - On that laptop a frame takes 22 to 29 ms in every weather but one: above a thunderstorm's cloud, among
+    the towers, it is 39 to 45 ms. If that stutters on a phone, try **Graphics: Medium**.
+  - Dragging **Cloud cover** makes the clouds again, 20 to 50 ms each time on the laptop, so the picture may catch
+    while you drag.
+  - Other traffic, contrails and the challenge opponents don't feel the wind.
 - **The second set of cockpits, the villages, the rock and the flight-model corrections of 2026-12-23 have
   not been on a phone.** They were checked by the tests and in pictures of the game's own
   renderer on a PC. On that laptop the outside views take about 1 ms a frame longer (21 to 24 ms), the
@@ -338,7 +393,7 @@ everything moved, and from the cockpit; CI keeps the pictures with each run as
   fuel (100 to 127 t, so 242 t in all). About Mach 1.2 for the fighter low down is a figure often
   quoted, not one found in an official source. Still off: the Mach 3 bomber leaves the runway after 1,870 m at 204
   knots, where a flight report has about 2,250 m at 215; the swing-wing bomber reaches Mach 1.04
-  at 40,000 ft with full fuel, where 1.25 is published for no stated weight. There is no wind or turbulence.
+  at 40,000 ft with full fuel, where 1.25 is published for no stated weight. These figures are for still air.
 - **The cockpits, the new flight display and the new colours of 2026-12-23 have not been on a
   phone.** They were checked by the tests and in pictures of the game's own renderer and HUD on a
   PC. On that laptop a cockpit frame takes 16 to 17 ms, against 19 to 22 before (the ground behind
@@ -443,8 +498,9 @@ gradle testDebugUnitTest assembleDebug
 app/src/main/java/jetsim/physics   flight model (pure Kotlin, unit-tested)
 app/src/main/java/jetsim/render    OpenGL ES renderer, meshes, shaders
 app/src/main/java/jetsim/app       activity, HUD and controls, tilt input
-app/src/test/java/jetsim/physics   atmosphere, aerodynamics and handling tests, every aircraft; the wing drop; traffic and challenges
-app/src/test/java/jetsim/render    3D models against the flight models; light and ground; trails; software-drawn previews; the HUD's marks
+app/src/test/java/jetsim/physics   atmosphere, aerodynamics and handling tests, every aircraft; wind and weather; the wing drop; traffic and challenges
+app/src/test/java/jetsim/app       the update check; saved settings
+app/src/test/java/jetsim/render    3D models against the flight models; light, ground and weather; trails; software-drawn previews; the HUD's marks
 release-kit.properties             app name and permanent application id
 tools/make-signing-key.ps1         one-time signing key setup
 .github/workflows/build.yml        test, build, sign, publish

@@ -97,6 +97,8 @@ data class Telemetry(
     val companion: LaunchMate? = null,
     /** The rocket plane is hanging from the bomber and can be dropped now. */
     val canDrop: Boolean = false,
+    /** How the air here is moving, without the gusts: metres a second in world axes. */
+    val wind: Vec3 = Vec3.ZERO,
 )
 
 /** Where and how fast an air start begins. */
@@ -121,6 +123,8 @@ class FlightSim(val spec: AircraftSpec) {
         /** Seconds for the flaps to go fully out, speed brake fully open. Gear: [AircraftSpec.gearTravelS]. */
         const val FLAP_TRAVEL_S = 3.0
         const val SPEED_BRAKE_TRAVEL_S = 1.5
+        /** How hard the rudder takes out the crab near the ground, against 1 for sideslip in flight. */
+        private const val CRAB_GAIN = 2.5
         /** Flaps blow back as calibrated airspeed rises through this range (m/s; 230-300 kt). */
         private const val FLAP_LIMIT_START = 118.0
         private const val FLAP_LIMIT_END = 155.0
@@ -279,6 +283,8 @@ class FlightSim(val spec: AircraftSpec) {
     private var lastSpecificForceBody = Vec3(0.0, 0.0, -G)
     private var lastThrust = 0.0
     private var wheelsLoaded = false
+    /** The wind and turbulence round the aircraft; set its weather before [reset]. */
+    val air = Air()
     var input = PilotInput(); private set
     private var pendingInput = PilotInput()
 
@@ -313,6 +319,7 @@ class FlightSim(val spec: AircraftSpec) {
     }
 
     fun reset(start: StartPoint) {
+        air.reset()
         crashed = false
         crashReason = ""
         time = 0.0
@@ -349,7 +356,7 @@ class FlightSim(val spec: AircraftSpec) {
         }
         if (start == StartPoint.MATED && !carrying) {
             // The bomber is trimmed for the pair of them, and the rocket plane takes its attitude.
-            val b = FlightSim(AirLaunch.bomber).also { it.reset(StartPoint.MATED) }
+            val b = FlightSim(AirLaunch.bomber).also { it.air.follow(air); it.reset(StartPoint.MATED) }
             carrier = Carrier(b.position, b.velocity, b.attitude)
             hanging = true
             hang()
@@ -376,6 +383,15 @@ class FlightSim(val spec: AircraftSpec) {
         val cl = massKg * Atmosphere.gravity(c.altM, velocity.x) * kotlin.math.cos(gamma) / (q * s.wingAreaM2)
         val alpha = ((cl - s.cl0 - s.flapCl * flaps) / (s.clAlpha * Aero.liftSlopeFactor(s, mach))).coerceIn(-0.05, 15.0.rad())
         attitude = Quat.fromEuler(0.0, gamma + alpha, 0.0)
+        val wind = air.wind(position, heightAboveGround())
+        if (wind != Vec3.ZERO) {
+            // Pointed far enough into the wind to go due north over the ground, on the same path down.
+            val crab = kotlin.math.asin((-wind.y / c.speedMs).coerceIn(-0.7, 0.7))
+            val over = velocity.x * kotlin.math.cos(crab) + wind.x
+            val down = over * kotlin.math.tan(-gamma)
+            velocity = Vec3(over, 0.0, down)
+            attitude = Quat.fromEuler(0.0, kotlin.math.asin((-(down - wind.z) / c.speedMs).coerceIn(-0.9, 0.9)) + alpha, crab)
+        }
         gearDown = c.gear
         if (spec.engineKind == EngineKind.ROCKET) {
             engineDry = 0.0
@@ -410,6 +426,7 @@ class FlightSim(val spec: AircraftSpec) {
         if (!carrying || !canDrop) return null
         val from = this
         return FlightSim(AirLaunch.rocket).apply {
+            air.follow(from.air)
             reset(StartPoint.DROP)
             carrier = Carrier(from.position, from.velocity, from.attitude)
             time = from.time
@@ -436,10 +453,12 @@ class FlightSim(val spec: AircraftSpec) {
         c.step(dt, null)
         hang()
         val atm = Atmosphere.at(altitudeM)
-        val air = attitude.inverseRotate(velocity)
-        actuators(dt, air.length() / atm.speedOfSound, atm)
+        val height = heightAboveGround()
+        val past = attitude.inverseRotate(velocity - air.wind(position, height))
+        air.step(dt, position, height, past.length(), spec.spanM)
+        actuators(dt, past.length() / atm.speedOfSound, atm)
         val s = Surfaces(-input.pitch * spec.elevatorMax, input.roll * spec.aileronMax, input.yaw * spec.rudderMax)
-        lastAero = Aero.compute(aeroSpec, air, omega, atm, s, gearPosition, speedBrakePosition, flapPosition)
+        lastAero = Aero.compute(aeroSpec, past, omega, atm, s, gearPosition, speedBrakePosition, flapPosition)
         lastSurfaces = s
         engineWet = 0.0
         lastThrust = 0.0
@@ -478,11 +497,15 @@ class FlightSim(val spec: AircraftSpec) {
         carrier?.step(dt, time - dropTime)
 
         val atm = Atmosphere.at(altitudeM)
-        val airVelBody = attitude.inverseRotate(velocity)
+        val height = heightAboveGround()
+        val wind = air.wind(position, height)
+        val steadyBody = attitude.inverseRotate(velocity - wind)
+        air.step(dt, position, height, steadyBody.length(), spec.spanM)
+        val airVelBody = steadyBody - air.gust
         actuators(dt, airVelBody.length() / atm.speedOfSound, atm)
-        val surfaces = flightControls(airVelBody, atm)
+        val surfaces = flightControls(airVelBody, atm, height)
         lastSurfaces = surfaces
-        val aero = Aero.compute(aeroSpec, airVelBody, omega, atm, surfaces, gearPosition, speedBrakePosition, flapPosition, groundEffect())
+        val aero = Aero.compute(aeroSpec, airVelBody, omega - air.gustTurn, atm, surfaces, gearPosition, speedBrakePosition, flapPosition, Aero.groundEffect(aeroSpec, height))
         lastAero = aero
 
         val thrust = engine(dt, atm, aero.mach)
@@ -523,10 +546,15 @@ class FlightSim(val spec: AircraftSpec) {
         }
     }
 
-    private fun groundEffect(): Double {
-        if (altitudeM > Terrain.MAX_HEIGHT_M + 2 * spec.spanM) return 1.0
-        return Aero.groundEffect(aeroSpec, altitudeM - Terrain.height(position.y, position.x))
-    }
+    /** From the front wheels back to the rearmost, and how far the lowest are below the centre of gravity, metres. */
+    private val wheelbase = spec.gear.maxOf { it.position.x } - spec.gear.minOf { it.position.x }
+    private val wheelsBelow = spec.gear.maxOf { it.position.z }
+
+    private fun over(v: Vec3) = kotlin.math.hypot(v.x, v.y)
+
+    /** Above every hill the height of the ground makes no difference to anything, so it isn't worked out. */
+    private fun heightAboveGround(): Double =
+        if (altitudeM > Terrain.MAX_HEIGHT_M + 1500) altitudeM else altitudeM - Terrain.height(position.y, position.x)
 
     /** Gear, flaps and speed brake move at their own pace towards where the pilot put them. */
     private fun actuators(dt: Double, mach: Double, atm: Atmosphere.State) {
@@ -573,7 +601,7 @@ class FlightSim(val spec: AircraftSpec) {
      * under [AircraftSpec.maxLoadFactor]; gains fall with dynamic pressure so the
      * response feels the same at 150 kt and at Mach 2.
      */
-    private fun flightControls(airVelBody: Vec3, atm: Atmosphere.State): Surfaces {
+    private fun flightControls(airVelBody: Vec3, atm: Atmosphere.State, height: Double): Surfaces {
         val spec = aeroSpec
         val v = airVelBody.length()
         val qbar = 0.5 * atm.density * v * v
@@ -623,7 +651,21 @@ class FlightSim(val spec: AircraftSpec) {
         // Yaw: pedals plus automatic turn coordination (rudder against sideslip).
         val beta = if (v > 1.0) kotlin.math.asin((airVelBody.y / v).coerceIn(-1.0, 1.0)) else 0.0
         val yawScale = baseScale * yawNorm(spec)
-        val rudder = (input.yaw * spec.rudderMax + 1.0 * beta * min(1.0, baseScale) * yawNorm(spec) - 0.1 * omega.z * yawScale)
+        // In the last few metres of a landing, and on the wheels, it lines the nose up with the way
+        // over the ground instead: after an approach pointing into a crosswind the tyres would be
+        // dragged sideways, and there are no pedals on a phone to straighten it with.
+        val align = if (wheelsLoaded) 1.0 else if (!gearLocked) 0.0 else 1 - smoothstep(2.0, 10.0, height - wheelsBelow)
+        val slip = if (align == 0.0) beta else {
+            val over = attitude.inverseRotate(velocity)
+            val drift = if (over.length() > 5) kotlin.math.asin((over.y / over.length()).coerceIn(-1.0, 1.0)) else 0.0
+            beta + (drift * CRAB_GAIN - beta) * align
+        }
+        // On the wheels the stick works the rudder too, for when the nose wheel is off the ground.
+        // Not all of it: full rudder at 120 kt tips the fighter over its outer wheel.
+        val pedals = (input.yaw + if (wheelsLoaded) 0.3 * input.roll * smoothstep(8.0, 40.0, over(velocity)) else 0.0).coerceIn(-1.0, 1.0)
+        // A crosswind on the fins turns the nose into it. On the wheels the rudder holds against that.
+        val hold = if (wheelsLoaded) (-spec.cnBeta / spec.cnDr * beta).coerceIn(-0.7 * spec.rudderMax, 0.7 * spec.rudderMax) else 0.0
+        val rudder = (pedals * spec.rudderMax + hold + 1.0 * slip * min(1.0, baseScale) * yawNorm(spec) - 0.1 * omega.z * yawScale)
             .coerceIn(-spec.rudderMax, spec.rudderMax)
 
         return Surfaces(elevator, aileron, rudder)
@@ -710,7 +752,8 @@ class FlightSim(val spec: AircraftSpec) {
                 var heading = attitude.rotate(Vec3.X)
                 if (leg.steerable) {
                     val steer = (input.roll * 0.5 + input.yaw * 0.5).coerceIn(-1.0, 1.0) *
-                        0.6 * (1 - smoothstep(8.0, 40.0, speed))
+                        // At speed only as much as gives a sideways pull of a tenth of a g.
+                        max(0.6 * (1 - smoothstep(8.0, 40.0, speed)), min(0.6, 0.1 * G * wheelbase / (speed * speed + 1)))
                     heading = attitude.rotate(Vec3(kotlin.math.cos(steer), kotlin.math.sin(steer), 0.0))
                 }
                 val fwd = Vec3(heading.x, heading.y, 0.0).normalized()
@@ -719,7 +762,7 @@ class FlightSim(val spec: AircraftSpec) {
                 val vs = pointVel dot side
                 val mu = when {
                     leg.skid -> 0.35
-                    input.brakes && leg.braked -> 0.55
+                    input.brakes && leg.braked -> 0.55 - 0.2 * air.weather.rain   // a wet runway
                     else -> 0.02
                 }
                 val f = fwd * (-mu * normal * tanh(vf / 0.5)) +
@@ -773,7 +816,10 @@ class FlightSim(val spec: AircraftSpec) {
     fun telemetry(): Telemetry {
         val atm = Atmosphere.at(altitudeM)
         val aero = lastAero
-        val tas = velocity.length()
+        val height = heightAboveGround()
+        val wind = air.wind(position, height)
+        // What the instruments show: past the wind, and as much of the gusts as they can follow.
+        val tas = max(0.0, (velocity - wind).length() - (if (wheelsLoaded && velocity.length() < 5) 0.0 else air.gustShown))
         val mach = tas / atm.speedOfSound
         val stall = aero?.stall ?: 0.0
         val alpha = aero?.alpha ?: 0.0
@@ -829,6 +875,7 @@ class FlightSim(val spec: AircraftSpec) {
             companion = carrier?.let { LaunchMate(AirLaunch.bomber, it.position, it.attitude, it.velocity, hanging) }
                 ?: if (carrying) LaunchMate(AirLaunch.rocket, position + attitude.rotate(AirLaunch.HANG), attitude, velocity, true) else null,
             canDrop = canDrop,
+            wind = wind,
         )
     }
 }

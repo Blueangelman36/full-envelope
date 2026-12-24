@@ -2,6 +2,8 @@ package jetsim.app
 
 import android.content.SharedPreferences
 import jetsim.physics.TrafficMode
+import jetsim.physics.Weather
+import jetsim.physics.WeatherKind
 import jetsim.render.TimeOfDay
 
 /** How much the phone draws. Lower settings draw the 3D picture at a lower resolution. */
@@ -32,7 +34,9 @@ data class Settings(
     val invertPitch: Boolean = false,
     val tiltSensitivity: TiltSensitivity = TiltSensitivity.NORMAL,
     val graphics: Graphics = Graphics.HIGH,
-    val timeOfDay: TimeOfDay = TimeOfDay.MIDDAY,
+    /** The time the flight is at, in hours: 13.5 is half past one. It stands still while you fly. */
+    val hour: Double = TimeOfDay.MIDDAY.hour,
+    val weather: Weather = WeatherKind.FAIR.weather,
     val units: Units = Units.IMPERIAL,
     val showFrameRate: Boolean = false,
     /** Marks the runway on the HUD, with its distance and which way to turn. */
@@ -52,7 +56,14 @@ data class Settings(
             .putBoolean("invertPitch", invertPitch)
             .putString("tiltSensitivity", tiltSensitivity.name)
             .putString("graphics", graphics.name)
-            .putString("timeOfDay", timeOfDay.name)
+            .putFloat("hour", hour.toFloat())
+            .putFloat("weather.cover", weather.cover.toFloat())
+            .putFloat("weather.baseM", weather.baseM.toFloat())
+            .putFloat("weather.rain", weather.rain.toFloat())
+            .putBoolean("weather.thunder", weather.thunder)
+            .putFloat("weather.windKt", weather.windKt.toFloat())
+            .putFloat("weather.windFromDeg", weather.windFromDeg.toFloat())
+            .putFloat("weather.turbulence", weather.turbulence.toFloat())
             .putString("units", units.name)
             .putBoolean("showFrameRate", showFrameRate)
             .putBoolean("showAirport", showAirport)
@@ -64,6 +75,14 @@ data class Settings(
     }
 
     companion object {
+        const val MAX_WIND_KT = 40.0
+        const val MIN_BASE_M = 300.0
+        const val MAX_BASE_M = 4600.0
+
+        /** A saved number, kept within its limits. Saved as a float, so it is rounded back to what was set. */
+        private fun SharedPreferences.number(key: String, default: Double, least: Double, most: Double): Double =
+            (Math.round(getFloat(key, default.toFloat()) * 1000.0) / 1000.0).coerceIn(least, most)
+
         fun load(prefs: SharedPreferences): Settings {
             val d = Settings()
             return Settings(
@@ -71,7 +90,17 @@ data class Settings(
                 invertPitch = prefs.getBoolean("invertPitch", d.invertPitch),
                 tiltSensitivity = enumOr(prefs.getString("tiltSensitivity", null), d.tiltSensitivity),
                 graphics = enumOr(prefs.getString("graphics", null), d.graphics),
-                timeOfDay = enumOr(prefs.getString("timeOfDay", null), d.timeOfDay),
+                // Up to 0.1.44 there was a time of day by name.
+                hour = prefs.number("hour", enumOr(prefs.getString("timeOfDay", null), TimeOfDay.MIDDAY).hour, TimeOfDay.FIRST, TimeOfDay.LAST),
+                weather = Weather(
+                    cover = prefs.number("weather.cover", d.weather.cover, 0.0, 1.0),
+                    baseM = prefs.number("weather.baseM", d.weather.baseM, MIN_BASE_M, MAX_BASE_M),
+                    rain = prefs.number("weather.rain", d.weather.rain, 0.0, 1.0),
+                    thunder = prefs.getBoolean("weather.thunder", d.weather.thunder),
+                    windKt = prefs.number("weather.windKt", d.weather.windKt, 0.0, MAX_WIND_KT),
+                    windFromDeg = prefs.number("weather.windFromDeg", d.weather.windFromDeg, 0.0, 360.0),
+                    turbulence = prefs.number("weather.turbulence", d.weather.turbulence, 0.0, 1.0),
+                ),
                 units = enumOr(prefs.getString("units", null), d.units),
                 showFrameRate = prefs.getBoolean("showFrameRate", d.showFrameRate),
                 showAirport = prefs.getBoolean("showAirport", d.showAirport),
