@@ -79,13 +79,15 @@ class Overhead(clear: Daylight, val weather: Weather, val drift: Vec3, eye: Vec3
             val g = (clear.onLevelGround().average() * (0.62 + 0.33 * smoothstep(under, over, height)) * (1 - 0.3 * dark)).toFloat()
             val c = floatArrayOf(0.96f * g, 0.985f * g, 1.01f * g)
             // You can see about 250 m. The haze is given for sea level and thins with height, so it is made up for that.
-            l = l.towards(Daylight(l.sun, FloatArray(3) { l.sunColour[it] * 0.15f }, l.skyLight, c, c, c, FloatArray(3), (0.012 * exp(height / 2200)).toFloat(), 1f), white.toFloat())
+            l = l.towards(Daylight(l.sun, FloatArray(3) { l.sunColour[it] * 0.15f }, l.skyLight, c, c, c, FloatArray(3), (0.012 * exp(height / 2200)).toFloat(), 1f, l.bright, l.lamps), white.toFloat())
         }
         val flash = 0.9f * (strike?.flash ?: 0.0).toFloat()
         // Heavy rain cuts the view to about 5 km.
         if (rain > 0 || flash > 0) {
-            fun lit(a: FloatArray, blue: Float) = floatArrayOf(a[0] * (1 + flash), a[1] * (1 + flash), a[2] * (1 + flash * blue))
-            l = Daylight(l.sun, l.sunColour, lit(l.skyLight, 1.15f), lit(l.zenith, 1.1f), lit(l.horizon, 1.05f), lit(l.horizonSun, 1.05f), l.glow, l.haze + 6e-4f * rain.toFloat(), l.high)
+            // By day a flash is a little more light; at night it is nearly all there is.
+            val burst = flash * (1 - l.bright) * 0.34f
+            fun lit(a: FloatArray, blue: Float) = floatArrayOf(a[0] * (1 + flash) + burst * 0.84f, a[1] * (1 + flash) + burst * 0.90f, a[2] * (1 + flash * blue) + burst * 1.10f)
+            l = Daylight(l.sun, l.sunColour, lit(l.skyLight, 1.15f), lit(l.zenith, 1.1f), lit(l.horizon, 1.05f), lit(l.horizonSun, 1.05f), l.glow, l.haze + 6e-4f * rain.toFloat(), l.high, l.bright, l.lamps)
         }
         l
     }

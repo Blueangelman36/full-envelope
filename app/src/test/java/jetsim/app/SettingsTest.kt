@@ -46,7 +46,7 @@ class SettingsTest {
 
     @Test
     fun nonsenseIsBroughtWithinLimits() {
-        val s = Settings.load(prefs(hashMapOf("hour" to 3f, "weather.windKt" to 900f, "weather.baseM" to -5f, "weather.cover" to 2f)))
+        val s = Settings.load(prefs(hashMapOf("hour" to -3f, "weather.windKt" to 900f, "weather.baseM" to -5f, "weather.cover" to 2f)))
         assertEquals(TimeOfDay.FIRST, s.hour, 0.0)
         assertEquals(Weather(cover = 1.0, baseM = Settings.MIN_BASE_M, windKt = Settings.MAX_WIND_KT, turbulence = 0.1), s.weather)
     }

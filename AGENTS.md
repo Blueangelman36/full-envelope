@@ -202,6 +202,15 @@ only pass/fail.
   run it after moving a wing, a fin or a mark.
 - **`SceneRenderer.nearFor`** moves the near limit of the fly-by and tower cameras out with
   distance. At a fixed 1 m, depth is too coarse for paint 2 cm off the skin 1 km away.
+- **Lamps** (`NightLights.kt`, since 2026-12-24) are points drawn with LAMP_VS, added to the picture. `Daylight.lamps` is how
+  much they show and `Daylight.bright` how bright a white thing in full light is: by day 0 and 1 exactly, so that day
+  pictures stay as they were. Anything drawn in a fixed colour that doesn't glow must be multiplied by `bright`.
+- **Street lamps exist twice**: `Towns` hangs them, TERRAIN_FS (`street`) paints the light under them, on the same 96 m
+  lanes and 48 m steps (`NightTest`). The apron's floodlights too: `Meshes.MASTS` and LAMPS_GLSL.
+- **An aircraft's lights are found in its mesh** (`NightLights.of`): corners with gloss -1 are a lamp. Gloss -2 is a window: glass
+  by day, lit at night. Don't use -1 on an aircraft for anything that isn't a lamp.
+- **The moon takes the sun's place** in `Daylight.sun`, and its height must stay above 0 at every hour: shadows and cloud light divide by it.
+- **The cockpit is drawn by itself**, after the other parts, because it has its own light (`cabin`, `uCabin`); call `cabin(null)` after it.
 - **The light comes from `Overhead`**, made every frame from `TimeOfDay.at(hour)` and the weather. Midday
   must light level ground at about 1 (`SceneryTest`), or every ground colour shifts. `TimeOfDay`'s
   constant names were saved by versions up to 0.1.44 (`timeOfDay`) and still set the first hour: never rename one.

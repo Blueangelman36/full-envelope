@@ -25,7 +25,7 @@ class SceneryTest {
             assertTrue("$t: the sun is below the horizon", l.sun[1] > 0)
             val g = l.onLevelGround().average()
             println("$t: light on level ground %.2f".format(g))
-            assertTrue("$t: too dark to see the ground", g > 0.35)
+            assertTrue("$t: too dark to see the ground", g > if (l.lamps > 0.5f) 0.2 else 0.35)
         }
     }
 

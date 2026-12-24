@@ -88,6 +88,19 @@ class SceneRenderer : GLSurfaceView.Renderer {
         /** Beyond this another aircraft in flight is under a pixel, and not drawn (metres). */
         private const val PASSING_REACH = 25000.0
 
+        /** How strong an aircraft's own lights are, for LAMP_VS. */
+        private const val WINGTIP_LIGHT = 0.55
+        private const val STROBE = 5.0
+        /** How strong the landing lights and the apron's floodlights are on what they fall on: about midday's light close by. */
+        private const val BEAM = 1.15f
+        private const val FLOOD = 0.62f
+        /** Parts whose bright corners aren't lamps. */
+        private val UNLIT = setOf(PartKind.STROBES, PartKind.NOZZLE_GLOW, PartKind.COCKPIT, PartKind.PROW)
+        /** The light on a cockpit's panel at night: red in the older ones, dim white in the glass cockpits. */
+        private val RED_CABIN = floatArrayOf(0.34f, 0.105f, 0.055f)
+        private val WHITE_CABIN = floatArrayOf(0.15f, 0.17f, 0.18f)
+        private val OLD_COCKPITS = setOf("m3r", "m3b", "hb", "rp")
+
         private val VAPOUR = floatArrayOf(0.97f, 0.98f, 1.0f)
         private val BOLT = floatArrayOf(1.6f, 1.55f, 1.9f)
         private val SMOKE = floatArrayOf(0.16f, 0.15f, 0.15f)
@@ -104,6 +117,8 @@ class SceneRenderer : GLSurfaceView.Renderer {
     private var trailProgram = 0
     private var depthProgram = 0
     private var deckProgram = 0
+    private var lampProgram = 0
+    private var starProgram = 0
     /** The shadow map's texture and framebuffer; null on a phone that can't draw one. */
     private var shadowMap: Pair<Int, Int>? = null
     private val toLight = FloatArray(16)
@@ -118,13 +133,20 @@ class SceneRenderer : GLSurfaceView.Renderer {
     private val parked = HashMap<String, Parked>()
     /** Aircraft of the traffic, one mesh each: by [AircraftSpec.id] and whether the wheels are down. */
     private val passing = HashMap<Pair<String, Boolean>, Passing>()
-    private class Passing(val mesh: Gl.Mesh, val lights: Gl.Mesh?, val skin: SkinStyle, val radius: Double)
+    private class Passing(val mesh: Gl.Mesh, val lights: Gl.Mesh?, val lamps: Gl.Mesh, val strobes: Gl.Mesh, val skin: SkinStyle, val radius: Double)
     private lateinit var nextRingMesh: Gl.Mesh
     private lateinit var ringMesh: Gl.Mesh
     private class Parked(val mesh: Gl.Mesh, val skin: SkinStyle, val radius: Double, val height: Double, val attitude: Quat)
     /** Everything in the scenery mesh is within this of [SCENERY_CENTRE]. */
     private var sceneryRadius = 0.0
     private lateinit var sockMesh: Gl.Mesh
+    private lateinit var fieldLamps: Gl.Mesh
+    private lateinit var glideSlopeLamps: Gl.Mesh
+    private lateinit var beaconLamps: List<Gl.Mesh>
+    private lateinit var landingLamp: Gl.Mesh
+    private lateinit var starMesh: Gl.Mesh
+    private lateinit var townMesh: Gl.DynamicMesh
+    private var towns = Towns()
     private lateinit var deckMesh: Gl.IndexedMesh
     private var cloudMesh: Gl.IndexedMesh? = null
     /** The cover and storms [cloudMesh] was made for, and when; it is made again when they change. */
@@ -139,9 +161,11 @@ class SceneRenderer : GLSurfaceView.Renderer {
     /** How far the pilot's head has moved from where it rests, metres in the aircraft's own axes. */
     private var head = Vec3.ZERO
     /** Each aircraft's model and its GL meshes, made the first time it is drawn. */
-    private val models = HashMap<String, Pair<AircraftModel, List<Pair<Part, Gl.Mesh>>>>()
+    private val models = HashMap<String, Pair<AircraftModel, List<Drawn>>>()
+    /** A part with its mesh, and the lights on it if it has any. */
+    private data class Drawn(val part: Part, val mesh: Gl.Mesh, val lamps: Gl.Mesh?)
     /** An aircraft to draw this frame: its shape, where its parts are, and where it is from the camera. */
-    private class Craft(val spec: AircraftSpec, val shape: AircraftModel, val parts: List<Pair<Part, Gl.Mesh>>, val t: Telemetry, val rel: Vec3) {
+    private class Craft(val spec: AircraftSpec, val shape: AircraftModel, val parts: List<Drawn>, val t: Telemetry, val rel: Vec3) {
         val sweepRad = spec.sweep?.let { Math.toRadians((it.aftDeg - it.forwardDeg) * t.wingSweep) } ?: 0.0
     }
     /** How far the outside camera has moved back to take in both aircraft of a wing drop: 0 not at all .. 1. */
@@ -200,6 +224,8 @@ class SceneRenderer : GLSurfaceView.Renderer {
         trailProgram = Gl.program(Shaders.TRAIL_VS, Shaders.TRAIL_FS)
         depthProgram = Gl.program(Shaders.DEPTH_VS, Shaders.DEPTH_FS)
         deckProgram = Gl.program(Shaders.DECK_VS, Shaders.DECK_FS)
+        lampProgram = Gl.program(Shaders.LAMP_VS, Shaders.LAMP_FS)
+        starProgram = Gl.program(Shaders.STAR_VS, Shaders.STAR_FS)
         shadowMap = Gl.shadowMap(SHADOW_N)
 
         val lit = intArrayOf(3, 3, 4)
@@ -213,6 +239,14 @@ class SceneRenderer : GLSurfaceView.Renderer {
         sceneryMesh = Gl.Mesh(scenery, lit)
         buildingsMesh = Gl.Mesh(Meshes.buildings(), lit)
         sockMesh = Gl.Mesh(Meshes.windsock(), lit)
+        fun lamps(data: FloatArray) = Gl.Mesh(data, Lamps.LAYOUT, GLES30.GL_POINTS)
+        fieldLamps = lamps(NightLights.field())
+        glideSlopeLamps = lamps(NightLights.glideSlope(FlightSim.RUNWAY_LENGTH_M))
+        beaconLamps = listOf(false, true).map { lamps(NightLights.beacon(it)) }
+        landingLamp = lamps(Lamps().apply { add(Vec3.ZERO, Lamps.WHITE, 9.0, north = 1.0) }.build())
+        starMesh = Gl.Mesh(NightLights.stars(), intArrayOf(3, 4), GLES30.GL_POINTS)
+        townMesh = Gl.DynamicMesh(Towns().data.size, Lamps.LAYOUT, GLES30.GL_POINTS)
+        towns = Towns()
         deckMesh = Meshes.deckDisc().let { (at, idx) -> Gl.IndexedMesh(at, intArrayOf(2), idx) }
         nextRingMesh = Gl.Mesh(Meshes.ring(MountainRun.RADIUS_M, floatArrayOf(1.0f, 0.72f, 0.16f, -1f)), lit)
         ringMesh = Gl.Mesh(Meshes.ring(MountainRun.RADIUS_M, floatArrayOf(0.80f, 0.90f, 1.0f, -1f)), lit)
@@ -348,7 +382,10 @@ class SceneRenderer : GLSurfaceView.Renderer {
     private fun modelOf(spec: AircraftSpec) = models.getOrPut(spec.id) {
         val lit = intArrayOf(3, 3, 4)
         val m = AircraftModels.build(spec)
-        m to m.parts.filter { it.mesh.isNotEmpty() }.map { it to Gl.Mesh(it.mesh, lit) }
+        m to m.parts.filter { it.mesh.isNotEmpty() }.map { p ->
+            val lamps = when (p.kind) { PartKind.STROBES -> NightLights.of(p, STROBE); in UNLIT -> FloatArray(0); else -> NightLights.of(p, WINGTIP_LIGHT) }
+            Drawn(p, Gl.Mesh(p.mesh, lit), if (lamps.isEmpty()) null else Gl.Mesh(lamps, Lamps.LAYOUT, GLES30.GL_POINTS))
+        }
     }
 
     private fun park(id: String): Parked {
@@ -362,7 +399,14 @@ class SceneRenderer : GLSurfaceView.Renderer {
         val lit = intArrayOf(3, 3, 4)
         val shape = models[id]?.first ?: AircraftModels.build(Aircraft.byId(id))
         val lights = shape.parts.filter { it.kind == PartKind.STROBES && it.mesh.isNotEmpty() }.map { it.mesh }
-        return Passing(Gl.Mesh(AircraftModels.solid(shape, wheels), lit), if (lights.isEmpty()) null else Gl.Mesh(lights.reduce { a, b -> a + b }, lit), shape.skin, shape.radius)
+        return Passing(Gl.Mesh(AircraftModels.solid(shape, wheels), lit), if (lights.isEmpty()) null else Gl.Mesh(lights.reduce { a, b -> a + b }, lit),
+            lampsOf(shape, false), lampsOf(shape, true), shape.skin, shape.radius)
+    }
+
+    /** The wingtip lights, or the [strobes], of a whole aircraft with its wings forward. */
+    private fun lampsOf(shape: AircraftModel, strobes: Boolean): Gl.Mesh {
+        val all = shape.parts.filter { if (strobes) it.kind == PartKind.STROBES else it.kind !in UNLIT }.map { NightLights.of(it, if (strobes) STROBE else WINGTIP_LIGHT) }
+        return Gl.Mesh(all.fold(FloatArray(0)) { a, b -> a + b }, Lamps.LAYOUT, GLES30.GL_POINTS)
     }
 
     /** Runs [each] for the traffic that can be seen, with the model matrix set for it. */
@@ -529,6 +573,32 @@ class SceneRenderer : GLSurfaceView.Renderer {
         GLES30.glUniform3fv(loc(program, "uHorizonSun"), 1, horizonSun, 0)
         GLES30.glUniform3fv(loc(program, "uSunCol"), 1, light.sunColour, 0)
         GLES30.glUniform3fv(loc(program, "uSkyLight"), 1, light.skyLight, 0)
+        GLES30.glUniform1f(loc(program, "uBright"), light.bright)
+    }
+
+    /** Where the aircraft's landing lights are from the camera and the way they point, GL axes; [beam] is how strong they are. */
+    private val beamAt = FloatArray(3)
+    private val beamWay = FloatArray(3)
+    private var beam = 0f
+    /** The start of the runway from the camera, GL axes, and how strong its floodlights are. */
+    private val fieldAt = FloatArray(3)
+    private var flood = 0f
+
+    /** For LAMPS_GLSL. */
+    private fun lampsOn(program: Int) {
+        GLES30.glUniform4f(loc(program, "uBeam"), beamAt[0], beamAt[1], beamAt[2], beam)
+        GLES30.glUniform3fv(loc(program, "uBeamWay"), 1, beamWay, 0)
+        GLES30.glUniform4f(loc(program, "uField"), fieldAt[0], fieldAt[1], fieldAt[2], flood)
+        GLES30.glUniform2f(loc(program, "uFieldWay"), 0f, 1f)
+        GLES30.glUniform1f(loc(program, "uLamps"), light.lamps)
+    }
+
+    /** The light inside the cockpit, for what is drawn next; none for the world outside. */
+    private fun cabin(spec: AircraftSpec?) {
+        val c = if (spec == null) null else if (spec.id in OLD_COCKPITS) RED_CABIN else WHITE_CABIN
+        val k = light.lamps
+        // The instruments are turned down at night, or they would dazzle.
+        GLES30.glUniform4f(loc(litProgram, "uCabin"), k * (c?.get(0) ?: 0f), k * (c?.get(1) ?: 0f), k * (c?.get(2) ?: 0f), if (c == null) 1f else 1f - 0.30f * k)
     }
 
     /** How much of the sun reaches [pos] past the clouds: the same map and sum as CLOUD_SHADE_GLSL. */
@@ -576,6 +646,16 @@ class SceneRenderer : GLSurfaceView.Renderer {
         Matrix.multiplyMM(viewProj, 0, proj, 0, view, 0)
         Matrix.invertM(invViewProj, 0, viewProj, 0)
 
+        // Lights: the pilot's come on with the wheels.
+        val nose = spec.gear.maxBy { it.position.x }.position
+        val lampAt = nose + Vec3(0.3, 0.0, -0.6)
+        val beamDown = Math.toRadians(6.0)
+        beam = if (t.crashed) 0f else BEAM * light.lamps * smoothstep(0.8, 1.0, t.gearPosition).toFloat()
+        toGl(t.position + t.attitude.rotate(lampAt) - eye).copyInto(beamAt)
+        toGl(t.attitude.rotate(Vec3(cos(beamDown), 0.0, sin(beamDown)))).copyInto(beamWay)
+        toGl(Vec3.ZERO - eye).copyInto(fieldAt)
+        flood = if ((APRON - eye).length() < 25000.0) FLOOD * light.lamps else 0f
+
         // The aircraft, and the shadows it throws on itself, before the picture is begun:
         // phones draw in tiles, and going back to one already begun is slow.
         val rel = t.position - eye
@@ -620,6 +700,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
         atmosphere(flatProgram)
         GLES30.glUniform1i(loc(flatProgram, "uClouds"), 0)
         cloudsAt(flatProgram)
+        lampsOn(flatProgram)
         worldModel(Vec3.ZERO - eye, Quat.IDENTITY)
         setMatrices(flatProgram)
         airfieldMesh.draw()
@@ -671,6 +752,8 @@ class SceneRenderer : GLSurfaceView.Renderer {
         GLES30.glDepthMask(true)
         GLES30.glUseProgram(litProgram)
         atmosphere(litProgram)
+        lampsOn(litProgram)
+        cabin(null)
         // Light coming back up off sunlit fields.
         val g = light.onLevelGround()
         GLES30.glUniform3f(loc(litProgram, "uGround"), 0.20f * g[0], 0.23f * g[1], 0.14f * g[2])
@@ -733,7 +816,8 @@ class SceneRenderer : GLSurfaceView.Renderer {
                 when (k) {
                     PartKind.CANOPY, PartKind.NOZZLE_GLOW -> false
                     PartKind.PILOT, PartKind.NOSE -> !inside
-                    PartKind.COCKPIT, PartKind.PROW -> inside
+                    PartKind.PROW -> inside
+                    PartKind.COCKPIT -> false   // below, in its own light
                     PartKind.STROBES -> strobeOn
                     PartKind.PYLON -> airLaunch
                     PartKind.FLAP_PLUG -> !airLaunch
@@ -744,6 +828,8 @@ class SceneRenderer : GLSurfaceView.Renderer {
         GLES30.glUniform1i(loc(litProgram, "uDetail"), 0)
         if (inCockpit) {
             GLES30.glUniform1f(loc(litProgram, "uShadowTexel"), shadowTexel)
+            cabin(spec)
+            drawParts(litProgram, own) { it == PartKind.COCKPIT }
             val now = System.nanoTime()
             if (now - panelAt > 1_000_000_000L / PANEL_HZ || panelFor != spec.id) {
                 panelAt = now
@@ -754,6 +840,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
             worldModel(rel, t.attitude)
             setMatrices(litProgram)
             panelMesh.draw()
+            cabin(null)
         }
         GLES30.glUniform1f(loc(litProgram, "uShadowTexel"), 0f)
 
@@ -765,10 +852,48 @@ class SceneRenderer : GLSurfaceView.Renderer {
         GLES30.glUniform2f(loc(skyProgram, "uCamEn"), eye.y.toFloat(), eye.x.toFloat())
         GLES30.glUniform2f(loc(skyProgram, "uHigh"), sky.cirrus.toFloat(), ((1 - sky.veiled).coerceAtLeast(0.0)).toFloat())
         atmosphere(skyProgram)
+        GLES30.glUniform1f(loc(skyProgram, "uMoon"), smoothstep(0.85, 1.0, light.lamps.toDouble()).toFloat())
         skyMesh.draw()
 
         // 6. See-through things: no depth writes, so they don't hide each other.
         GLES30.glEnable(GLES30.GL_BLEND)
+        val dotPx = height / 1080f
+        val dark = smoothstep(0.75, 1.0, light.lamps.toDouble()) * (1 - sky.veiled)
+        if (dark > 0.01) {
+            GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE)
+            GLES30.glUseProgram(starProgram)
+            GLES30.glUniformMatrix4fv(loc(starProgram, "uViewProj"), 1, false, viewProj, 0)
+            GLES30.glUniform4f(loc(starProgram, "uShow"), dark.toFloat(), dotPx, dip, 0f)
+            starMesh.draw()
+        }
+        // Lamps on the ground, before the clouds, which hide them.
+        val magnified = (tan(Math.toRadians(FOV_Y_DEG / 2.0)) / tan(Math.toRadians(cam.fovDeg / 2.0))).toFloat()
+        GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE)
+        GLES30.glUseProgram(lampProgram)
+        atmosphere(lampProgram)
+        GLES30.glUniformMatrix4fv(loc(lampProgram, "uViewProj"), 1, false, viewProj, 0)
+        fun show(how: Double, reach: Double) = GLES30.glUniform4f(loc(lampProgram, "uShow"), how.toFloat(), dotPx, reach.toFloat(), magnified)
+        val lit = light.lamps.toDouble()
+        if (lit > 0) {
+            if (towns.update(eye)) townMesh.update(towns.data, towns.floats)
+            show(lit, Towns.REACH_M)
+            worldModel(towns.origin - eye, Quat.IDENTITY)
+            setModel(lampProgram)
+            townMesh.draw()
+        }
+        val fieldAway = (APRON - eye).length()
+        if (fieldAway < 60000.0) {
+            worldModel(Vec3.ZERO - eye, Quat.IDENTITY)
+            setModel(lampProgram)
+            show(0.6 + 0.4 * lit, 30000.0)
+            glideSlopeLamps.draw()
+            if (lit > 0) {
+                show(lit, 45000.0)
+                fieldLamps.draw()
+                val (flash, green) = NightLights.beaconAt(t.timeS)
+                if (flash > 0) { show(lit * flash, 60000.0); beaconLamps[if (green) 1 else 0].draw() }
+            }
+        }
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
 
         if (weather.layer > 0) {
@@ -817,7 +942,9 @@ class SceneRenderer : GLSurfaceView.Renderer {
             GLES30.glUseProgram(trailProgram)
             atmosphere(trailProgram)
             if (haze != 1f) GLES30.glUniform1f(loc(trailProgram, "uFogDensity"), light.haze * haze)
-            GLES30.glUniform3fv(loc(trailProgram, "uColour"), 1, colour, 0)
+            // What doesn't glow is only as bright as the light on it.
+            val b = if (colour === VAPOUR || colour === SMOKE) light.bright else 1f
+            GLES30.glUniform3f(loc(trailProgram, "uColour"), colour[0] * b, colour[1] * b, colour[2] * b)
             GLES30.glUniformMatrix4fv(loc(trailProgram, "uViewProj"), 1, false, viewProj, 0)
             trailMesh.draw()
         }
@@ -856,6 +983,28 @@ class SceneRenderer : GLSurfaceView.Renderer {
                 flameMesh.draw()
             }
             GLES30.glUniform1i(loc(litProgram, "uUnlit"), 0)
+        }
+
+        // The aircraft's own lights, after the clouds, which are nearly always beyond them.
+        if (lit > 0) {
+            GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE)
+            GLES30.glUseProgram(lampProgram)
+            atmosphere(lampProgram)
+            show(lit, PASSING_REACH)
+            forPassing(others, eye, cam) { _, p ->
+                setModel(lampProgram)
+                p.lamps.draw()
+                if (strobeOn) p.strobes.draw()
+            }
+            for (c in listOfNotNull(own, mate, foe)) {
+                if (c.t.crashed || (inCockpit && c === own)) continue
+                drawParts(lampProgram, c, lamps = true) { if (it == PartKind.STROBES) strobeOn else it !in UNLIT }
+            }
+            if (beam > 0 && !inCockpit) {
+                worldModel(rel + t.attitude.rotate(lampAt), t.attitude)
+                setModel(lampProgram)
+                landingLamp.draw()
+            }
         }
 
         if (sky.rain > 0.02) {
@@ -952,6 +1101,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, cloudMap)
         GLES30.glUniform1i(loc(terrainProgram, "uClouds"), 0)
         cloudsAt(terrainProgram)
+        lampsOn(terrainProgram)
         GLES30.glUniformMatrix4fv(loc(terrainProgram, "uViewProj"), 1, false, viewProj, 0)
         if (stencil) {
             GLES30.glEnable(GLES30.GL_STENCIL_TEST)
@@ -977,12 +1127,13 @@ class SceneRenderer : GLSurfaceView.Renderer {
         GLES30.glDisable(GLES30.GL_STENCIL_TEST)
     }
 
-    /** Draws the aircraft's parts for which [include] is true, each moved to where it is now. */
-    private fun drawParts(program: Int, craft: Craft, include: (PartKind) -> Boolean) {
+    /** Draws the aircraft's parts for which [include] is true, each moved to where it is now; or, with [lamps], the lights on them. */
+    private fun drawParts(program: Int, craft: Craft, lamps: Boolean = false, include: (PartKind) -> Boolean) {
         val t = craft.t
         val sweepRad = craft.sweepRad
-        for ((part, mesh) in craft.parts) {
+        for ((part, mesh, lights) in craft.parts) {
             if (!include(part.kind)) continue
+            val shown = (if (lamps) lights else mesh) ?: continue
             val angle = partAngle(part, craft) ?: continue
             worldModel(craft.rel, t.attitude)
             val sp = part.swingPivot
@@ -1005,8 +1156,8 @@ class SceneRenderer : GLSurfaceView.Renderer {
                 Matrix.multiplyMM(scratch, 0, model, 0, local, 0)
                 System.arraycopy(scratch, 0, model, 0, 16)
             }
-            setMatrices(program)
-            mesh.draw()
+            if (lamps) setModel(program) else setMatrices(program)
+            shown.draw()
         }
     }
 
@@ -1066,6 +1217,8 @@ class SceneRenderer : GLSurfaceView.Renderer {
         val slope = tan(Math.toRadians(cam.fovDeg / 2.0)) * sqrt(1 + aspect * aspect)
         return (across - along * slope) / sqrt(1 + slope * slope) <= radius
     }
+
+    private fun setModel(program: Int) = GLES30.glUniformMatrix4fv(loc(program, "uModel"), 1, false, model, 0)
 
     private fun setMatrices(program: Int) {
         Matrix.multiplyMM(mvp, 0, viewProj, 0, model, 0)

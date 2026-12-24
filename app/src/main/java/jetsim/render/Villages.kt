@@ -40,7 +40,7 @@ internal object Villages {
     private val table by lazy { Meshes.noiseTable() }
 
     /** The first number of `tnoise` in TNOISE_GLSL. */
-    private fun noise(x: Double, y: Double): Double {
+    fun noise(x: Double, y: Double): Double {
         val i = floor(x); val j = floor(y)
         fun at(di: Int, dj: Int) = table[(Math.floorMod(j.toInt() + dj, Meshes.NOISE_N) * Meshes.NOISE_N + Math.floorMod(i.toInt() + di, Meshes.NOISE_N)) * 4].toDouble()
         val u = (x - i).let { it * it * (3 - 2 * it) }; val v = (y - j).let { it * it * (3 - 2 * it) }
@@ -49,7 +49,7 @@ internal object Villages {
     }
 
     /** Where the point ([x], [y]) of the straight pattern of roads really lies: (east, south). */
-    private fun unbend(x: Double, y: Double): Pair<Double, Double> {
+    fun unbend(x: Double, y: Double): Pair<Double, Double> {
         var px = x; var py = y
         repeat(12) {
             val qx = px / 2400.0; val qy = py / 2400.0
@@ -60,7 +60,7 @@ internal object Villages {
     }
 
     /** Whether houses may stand there: not in a lake, the mountains or the way of the runway. */
-    private fun dry(east: Double, south: Double): Boolean {
+    fun dry(east: Double, south: Double): Boolean {
         val run = Terrain.distanceToRunway(east, -south)
         val hills = Terrain.mountainRegion(east, -south)
         val shore = ((run - 5000) / 1500).coerceIn(0.0, 1.0).let { it * it * (3 - 2 * it) }
@@ -103,6 +103,8 @@ internal object Villages {
     // The same three as `tiles` in the ground shader.
     private val tiles = listOf(rgb(0.47, 0.30, 0.23), rgb(0.34, 0.345, 0.36), rgb(0.55, 0.52, 0.47))
 
+    private val glass = floatArrayOf(0.14f, 0.17f, 0.19f, -2f)
+
     /** Adds them all to [m], standing on the ground ([groundZ] of north and east). */
     fun build(m: MeshBuilder, groundZ: (Double, Double) -> Double) {
         for (village in near()) {
@@ -120,6 +122,12 @@ internal object Villages {
                 m.quad(p(n, e, base), p(-n, e, base), p(-n, e, top), p(n, e, top), c)
                 m.quad(p(-n, e, base), p(-n, -e, base), p(-n, -e, top), p(-n, e, top), c)
                 m.quad(p(n, -e, base), p(n, e, base), p(n, e, top), p(n, -e, top), c)
+                // Two windows to a long side, a hand's breadth off the wall: dark glass by day, lit at night.
+                for (s in listOf(-1.0, 1.0)) for (w in listOf(-0.45, 0.45)) {
+                    val low = top + wall - 1.2; val high = low - 1.3
+                    if (e > n) m.quad(p(s * (n + 0.08), w * e - 0.7, low), p(s * (n + 0.08), w * e + 0.7, low), p(s * (n + 0.08), w * e + 0.7, high), p(s * (n + 0.08), w * e - 0.7, high), glass)
+                    else m.quad(p(w * n - 0.7, s * (e + 0.08), low), p(w * n + 0.7, s * (e + 0.08), low), p(w * n + 0.7, s * (e + 0.08), high), p(w * n - 0.7, s * (e + 0.08), high), glass)
+                }
                 val ridge = top - 0.65 * minOf(n, e)
                 if (e > n) {
                     m.quad(p(-n, -e, top), p(0.0, -e, ridge), p(0.0, e, ridge), p(-n, e, top), roof)

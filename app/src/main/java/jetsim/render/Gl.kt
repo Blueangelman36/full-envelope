@@ -67,8 +67,8 @@ object Gl {
         return Pair(vao, vbo)
     }
 
-    /** A VAO over one interleaved, unchanging VBO. [layout] lists the float count of attributes 0, 1, 2... */
-    class Mesh(data: FloatArray, layout: IntArray) {
+    /** A VAO over one interleaved, unchanging VBO. [layout] lists the float count of attributes 0, 1, 2... [mode] is what the vertices are: triangles, or single points. */
+    class Mesh(data: FloatArray, layout: IntArray, private val mode: Int = GLES30.GL_TRIANGLES) {
         private val vao: Int
         private val vertexCount = data.size / layout.sum()
 
@@ -79,7 +79,7 @@ object Gl {
         fun draw() {
             if (vertexCount == 0) return
             GLES30.glBindVertexArray(vao)
-            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, vertexCount)
+            GLES30.glDrawArrays(mode, 0, vertexCount)
         }
     }
 
@@ -167,7 +167,7 @@ object Gl {
     }
 
     /** Like [Mesh], but refilled every frame (trails). Holds at most [maxFloats] floats. */
-    class DynamicMesh(private val maxFloats: Int, private val layout: IntArray) {
+    class DynamicMesh(private val maxFloats: Int, private val layout: IntArray, private val mode: Int = GLES30.GL_TRIANGLES) {
         private val vao: Int
         private val vbo: Int
         private val buffer = ByteBuffer.allocateDirect(maxFloats * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
@@ -191,7 +191,7 @@ object Gl {
         fun draw() {
             if (vertexCount == 0) return
             GLES30.glBindVertexArray(vao)
-            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, vertexCount)
+            GLES30.glDrawArrays(mode, 0, vertexCount)
         }
     }
 }

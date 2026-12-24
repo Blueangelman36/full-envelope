@@ -104,23 +104,23 @@ class OverheadTest {
     @Test
     fun itIsNeverTooDarkToFly() {
         var darkest = 9.0; var at = ""
-        for (kind in WeatherKind.entries) for (k in 0..27) {
+        for (kind in WeatherKind.entries) for (k in 0..47) {
             val hour = TimeOfDay.FIRST + k * 0.5
             val o = over(kind.weather, 2.0, hour)
-            assertTrue("$kind at $hour: the sun is below the horizon", o.light.sun[1] > 0)
+            assertTrue("$kind at $hour: neither sun nor moon is up", o.light.sun[1] > 0)
             assertEquals(1f, sqrt(o.light.sun[0] * o.light.sun[0] + o.light.sun[1] * o.light.sun[1] + o.light.sun[2] * o.light.sun[2]), 1e-3f)
             val g = o.light.onLevelGround().average()
             if (g < darkest) { darkest = g; at = "$kind at $hour" }
         }
         println("darkest: %s, %.2f on level ground".format(at, darkest))
-        assertTrue("$at is too dark: $darkest", darkest > 0.2)
+        assertTrue("$at is too dark: $darkest", darkest > 0.08)
     }
 
     /** Sliding the time must not make the light jump. */
     @Test
     fun theDayPassesSmoothly() {
         for (t in TimeOfDay.entries) assertEquals("$t", t.light.onLevelGround().average(), TimeOfDay.at(t.hour).onLevelGround().average(), 1e-6)
-        for (k in 0 until 27 * 6) {
+        for (k in 0 until 47 * 6) {
             val a = TimeOfDay.at(TimeOfDay.FIRST + k / 12.0).onLevelGround().average()
             val b = TimeOfDay.at(TimeOfDay.FIRST + (k + 1) / 12.0).onLevelGround().average()
             assertTrue("a jump at ${TimeOfDay.FIRST + k / 12.0}: $a to $b", abs(a - b) < 0.05)

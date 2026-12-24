@@ -9,12 +9,12 @@ ground to the edge of space. You fly by tilting the phone. Built in the spirit o
 code here are original; the aircraft are modelled from scratch after the real ones of their
 class.
 
-**Status: Phase 2** (2026-12-22). Seven aircraft, each with its own flight model and 3D
+**Status: Phase 4** (2026-12-24). Seven aircraft, each with its own flight model and 3D
 model with moving parts: a stealth fighter, a swing-wing bomber, a flying-wing bomber, a
 Mach 3 reconnaissance jet, a Mach 3 bomber with folding wingtips, a heavy bomber and a rocket
 plane that drops from under the heavy bomber's wing and reaches the edge of space. An airfield in farmland, with hills, lakes and a mountain range; tilt or
 touch controls, a cockpit with working instruments for each aircraft, five camera views you can move; two challenges (a mountain course
-and a dogfight); other aircraft in the sky if you want them; wind, turbulence and weather you set yourself; a settings page; and the app tells
+and a dogfight); other aircraft in the sky if you want them; wind, turbulence and weather you set yourself, at any hour of the day or night; a settings page; and the app tells
 you when a new version is out. See [the plan](#plan).
 
 ## Install it (easiest way)
@@ -114,7 +114,7 @@ the middle of a flight (the wind takes a few seconds), and is kept between launc
 | Setting | Range | What it does |
 |---|---|---|
 | Weather | clear, fair, cloudy, rain, thunderstorm | Sets everything below except the time. It reads **your own** once you change something. |
-| Time of day | 6:30 to 20:00, by the half hour | Where the sun is, and the colour of the light. It stands still while you fly. There is no night yet: the runway and cockpits have no lights for it. |
+| Time of day | 0:00 to 23:30, by the half hour | Where the sun or the moon is, and the colour of the light. It stands still while you fly. See [Night](#night). |
 | Cloud cover | 0 to 100% | Up to half, more and more separate clouds; past that, a layer closes over them. |
 | Cloud height | 1,000 to 15,000 ft | The clouds' base above the runway. The mountains reach 10,800 ft, so low cloud hides them. |
 | Rain | none to heavy | Cuts the view to about 5 km when heavy, and makes the brakes weaker. Rain and thunder bring cloud with them. |
@@ -130,6 +130,17 @@ The challenges are always flown in still, fair weather, so that best times can b
 (**WIND 330/8**), and the windsock stands by the start of the runway. Steer so that the small
 circle, not the nose, is on the runway: the nose points a little into the wind. In the last 30 ft
 the rudder straightens the nose by itself, and it holds the jet straight as it rolls.
+
+### Night
+
+From 21:30 to 4:45 there is a moon in the north-east, with stars. Lamps start to show at dusk.
+
+- **The runway** has white lights along its edges, amber over the last 600 m, green where it starts and red where it ends.
+  Taxiways are blue. A flash from the control tower every 2.5 seconds, white then green, shows where the airfield is from far off.
+- **Four lights beside the runway tell you your height** (on your left as you land, from either
+  end, by day too). Two white and two red: on the 3° glide slope. More white: too high. More red: too low.
+- **Landing lights** come on with the wheels. The cockpit is lit red in the older aircraft and
+  dim white in the ones with screens.
 
 ### The aircraft (MENU → Aircraft)
 
@@ -253,7 +264,10 @@ Tap a setting to change it; each is kept between launches.
     colour at the horizon. From high up the horizon drops and the sky darkens, to black
     with a thin blue band along the horizon at 70 km. Streaks of ice cloud at 9.5 km. A touch
     of noise, less than one step of colour, keeps the sky from showing bands.
-  - Light (`Daylight.kt`): six hours of the day from dawn to dusk, and everything between them. Distance turns hills
+  - Night (`NightLights.kt`): lamps are points that glow, drawn over the picture: the runway's, the
+    street lamps of every village within 18 km, the aircraft's own. The ground shader paints
+    the pools of light under them. Village windows and the terminal's are lit from inside.
+  - Light (`Daylight.kt`): ten hours of the day and night, and everything between them. Distance turns hills
     blue before it turns them pale, and a last step gives every colour the range a camera has:
     less colour, a little more contrast, no hard edge at white.
   - Cockpits (`Cockpit.kt`): a layout and colours for each aircraft, after photos of the real panels: the rocket plane's white arch of
@@ -301,8 +315,8 @@ Tap a setting to change it; each is kept between launches.
 | 0 | Atmosphere, flight model, one jet, flat world, tilt control, HUD | **done**: flown on the owner's phone, runway to Mach 1.5 at 44,000 ft |
 | 1 | In-app update check, settings, README polish | **done**: seen on the owner's phone |
 | 2 | Seven aircraft: stealth fighter, swing-wing bomber, flying-wing bomber, Mach 3 reconnaissance jet, Mach 3 bomber, heavy bomber, air-launched rocket plane | **built**: all pass the flight tests; flown on the owner's phone (0.1.32; the Mach 3 bomber and the wing drop in 0.1.34) |
-| 3 | Cockpit instruments, more camera views | cockpit instruments **built** (2026-12-23), not yet flown on a phone |
-| 4 | More airports, night with lights, failures (terrain, clouds and time of day came early) | wind, turbulence and weather **built** (2026-12-23), not yet flown on a phone |
+| 3 | Cockpit instruments, more camera views | **done**: flown on the owner's phone (0.1.48) |
+| 4 | More airports, night with lights, failures (terrain, clouds and time of day came early) | wind, turbulence and weather **done**: flown on the owner's phone (0.1.48). Night **built** (2026-12-24), not yet flown on a phone |
 
 ## What the tests check
 
@@ -359,8 +373,10 @@ with height, the gusts' strength against the specification, and a flight through
 storm. Then every aircraft takes off, flies hands-off for 40 seconds and lands (the rocket plane only flies)
 in fair, cloudy, rainy and stormy weather, in 20 knots straight across from either side, and in
 severe turbulence. `OverheadTest` checks that more cover means more cloud, that storm towers stand
-where the air is rough, that the light never jumps or gets too dark from dawn to dusk in any
-weather, and that rain stays out of the cockpit. `SettingsTest` checks that the weather is remembered
+where the air is rough, that the light never jumps or gets too dark at any hour in any
+weather, and that rain stays out of the cockpit. `NightTest` checks that the glide-slope
+lights show two and two at 3°, that lamps stand where the runway, the street and the wingtip are, and that
+none show by day. `SettingsTest` checks that the weather is remembered
 and that settings from older versions still load. `SceneryTest` checks the light at
 each time of day, that cloud shadows lie under their clouds, that clouds are drawn far to near
 from every side, that ground patterns repeat with the 48 km wrap, that the houses that stand up are the ones painted, that woods are as bright from
@@ -371,7 +387,17 @@ everything moved, and from the cockpit; CI keeps the pictures with each run as
 
 ## What is not verified
 
-- **The views out of the cockpits of 2026-12-24 have not been on a phone.** They were checked by the tests and in
+- **The night of 2026-12-24 has not been on a phone.** It was checked by the tests and in 30
+  pictures of the game's own renderer on a PC. Whether it is too dark on a phone in a bright room, and
+  how big the lamps look on its screen, are untried. Night frames took 27 to 34 ms on that laptop when
+  day ones took 31; by day the new version and 0.1.48, timed in turn, are the same (20 to 29 ms).
+  - The moon is brighter than a real one, on purpose, and always full. The stars are not the real constellations.
+  - Lamps don't light the aircraft, and your landing lights don't show in cloud or rain.
+- **0.1.48 on the owner's phone (2026-12-24): "everything has been working well".** That covers the
+  cockpits, their windows, the weather, the challenges and the markings below as a whole. No one has gone
+  through the points one by one, and the phone's frame rate hasn't been written down.
+
+- **The views out of the cockpits of 2026-12-24.** They were checked by the tests and in
   pictures of the game's own renderer on a PC, on approach too. A cockpit frame there takes 18 to 20 ms,
   against 17 to 19 for the version before, measured one after the other.
   - The windows follow photos of the real cockpits. Their exact sizes, and how many degrees of nose
@@ -381,7 +407,7 @@ everything moved, and from the cockpit; CI keeps the pictures with each run as
     From outside nothing changed.
   - No nose shows in the flying wing or the heavy bomber, where it falls away below the panel's edge (the photos
     show none either), or in the rocket plane, where the beam between its two windows hides it.
-- **The wind, turbulence and weather of 2026-12-23 have not been on a phone.** They were checked by the
+- **The wind, turbulence and weather of 2026-12-23.** They were checked by the
   tests and in pictures of the game's own renderer and HUD on a PC. How the bumps feel by tilt, whether a crosswind
   landing is fair for a person, and whether the bars are easy to drag with a thumb are untried.
   - Scripted landings in 20 knots across the runway ended up to 15 m off the middle (the runway is 45 m wide). In
@@ -396,8 +422,7 @@ everything moved, and from the cockpit; CI keeps the pictures with each run as
   - Dragging **Cloud cover** makes the clouds again, 20 to 50 ms each time on the laptop, so the picture may catch
     while you drag.
   - Other traffic, contrails and the challenge opponents don't feel the wind.
-- **The second set of cockpits, the villages, the rock and the flight-model corrections of 2026-12-23 have
-  not been on a phone.** They were checked by the tests and in pictures of the game's own
+- **The second set of cockpits, the villages, the rock and the flight-model corrections of 2026-12-23.** They were checked by the tests and in pictures of the game's own
   renderer on a PC. On that laptop the outside views take about 1 ms a frame longer (21 to 24 ms), the
   cockpits the same as before (16 to 18 ms). The cockpits follow photos of the real panels for
   colour, shape and the kind of instruments; what each dial reads, and the exact places, are this simulator's own.
@@ -409,8 +434,7 @@ everything moved, and from the cockpit; CI keeps the pictures with each run as
   quoted, not one found in an official source. Still off: the Mach 3 bomber leaves the runway after 1,870 m at 204
   knots, where a flight report has about 2,250 m at 215; the swing-wing bomber reaches Mach 1.04
   at 40,000 ft with full fuel, where 1.25 is published for no stated weight. These figures are for still air.
-- **The cockpits, the new flight display and the new colours of 2026-12-23 have not been on a
-  phone.** They were checked by the tests and in pictures of the game's own renderer and HUD on a
+- **The cockpits, the new flight display and the new colours of 2026-12-23.** They were checked by the tests and in pictures of the game's own renderer and HUD on a
   PC. On that laptop a cockpit frame takes 16 to 17 ms, against 19 to 22 before (the ground behind
   the cockpit is no longer worked out), and the outside views take 1 to 2 ms longer than before (about
   22 ms). The app grew by 20 KB. Not tried: whether the gauges are big enough to read on a phone
@@ -418,18 +442,18 @@ everything moved, and from the cockpit; CI keeps the pictures with each run as
   cockpits are laid out after the class, not copied from one aircraft's: which gauge sits where is
   a likely choice, the fuel and thrust gauges read in tenths of full, and the switches do nothing.
   Only the fighter has a head-up display here.
-- **The challenges and other aircraft of 2026-12-23 have not been on a phone.** They were
+- **The challenges and other aircraft of 2026-12-23.** They were
   checked by the tests and in pictures of the game's own renderer and HUD on a PC. How hard they
   are for a person tilting a phone is a guess: the pilot that flew them is a script. Also not
   tried: whether **FIRE** is easy to reach in the hand. On that laptop, traffic around you takes 0.4 to 1 ms a
   frame, and at the airport no more than the runs vary by. Turning traffic on makes four more
   shapes, one a frame, so the picture may catch for a moment on a phone.
-- **The markings of 2026-12-23 have not been on a phone.** They were checked by the tests and in
+- **The markings of 2026-12-23.** They were checked by the tests and in
   pictures of all seven aircraft from both sides, above and below. Where each goes follows
   photos where one showed it; the rest (some sizes, the tail numbers and codes, the spy plane's
   body lettering) is a likely choice, not a copy of one airframe. Building an aircraft takes 10 to
   30 ms longer on a laptop; frame times there didn't change by more than they vary between runs.
-- **The graphics changes of 2026-12-23 have not been on a phone** (shadows on the aircraft, new
+- **The graphics changes of 2026-12-23** (shadows on the aircraft, new
   clouds and high cloud, treetops, mountains, lake shores, the airfield). They were checked by
   the tests and by drawing the game's own renderer on a PC: 67 scenes, with all seven aircraft,
   four times of day, the cockpits and the wing drop. On that laptop a frame takes 0.2 to 1 ms

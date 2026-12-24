@@ -126,6 +126,7 @@ uniform vec3 uSkyLight;
 uniform float uDip;
 uniform float uCamY;
 uniform float uFogDensity;
+uniform float uBright; // of a white thing in full light: 1 all day, little by moonlight
 vec3 skyColor(vec3 dir) {
     float up = clamp((dir.y + uDip) / (1.0 + uDip), 0.0, 1.0);
     float grad = sqrt(up);
@@ -189,6 +190,38 @@ float sunThroughClouds(vec2 en, float height) {
 }
 """
 
+    /**
+     * Light from lamps: the aircraft's own landing lights, and the floodlights on the apron. Added
+     * to the sun's and the sky's, on the ground and on everything standing on it.
+     */
+    const val LAMPS_GLSL = """
+uniform vec4 uBeam; // the landing lights, from the camera, and how strong they are; 0 is off
+uniform vec3 uBeamWay;
+uniform vec4 uField; // the runway's start, from the camera, and how strong its floodlights are
+uniform vec2 uFieldWay; // east and north, for a metre along the runway
+vec3 lampLight(vec3 rel, vec3 n) {
+    vec3 sum = vec3(0.0);
+    if (uBeam.w > 0.0) {
+        vec3 d = rel - uBeam.xyz;
+        float r = length(d);
+        d /= max(r, 0.1);
+        float spot = smoothstep(0.950, 0.995, dot(d, uBeamWay));
+        sum += vec3(1.0, 0.95, 0.84) * (uBeam.w * spot * (0.30 + 0.70 * max(-dot(n, d), 0.0)) / (1.0 + r * r / 14400.0));
+    }
+    if (uField.w > 0.0) {
+        vec3 d = rel - uField.xyz;
+        vec2 en = vec2(d.x, -d.z);
+        // Metres along the runway and to the right of it. The masts are Meshes.MASTS.
+        vec2 q = vec2(dot(en, uFieldWay), en.x * uFieldWay.y - en.y * uFieldWay.x);
+        float east = q.y - 116.0;
+        vec3 along = q.x - vec3(660.0, 880.0, 1140.0);
+        vec3 pools = exp(-(along * along + east * east * 1.6) / 4200.0);
+        sum += vec3(1.0, 0.86, 0.62) * (uField.w * (pools.x + pools.y + pools.z) * (1.0 - smoothstep(9.0, 24.0, d.y)));
+    }
+    return sum;
+}
+"""
+
     /** Smooth noise from a table, for everything drawn per pixel that needs it. */
     const val TNOISE_GLSL = """
 uniform sampler2D uNoise;
@@ -217,6 +250,7 @@ in vec2 vNdc;
 uniform mat4 uInvViewProj;
 uniform vec2 uCamEn; // the camera's place, metres east and north
 uniform vec2 uHigh; // how much ice cloud there is, and how much of the sun's disc shows
+uniform float uMoon; // 1 when that disc is the moon
 out vec4 frag;
 void main() {
     vec4 far = uInvViewProj * vec4(vNdc, 1.0, 1.0);
@@ -234,7 +268,7 @@ void main() {
         float wisps = 0.5 * tnoise(c).x + 0.3 * tnoise(c * vec2(2.0, 3.1)).y + 0.2 * tnoise(c * vec2(3.0, 8.3)).z;
         float ice = smoothstep(0.40, 0.86, wisps) * smoothstep(0.35, 0.72, broad.x);
         ice *= smoothstep(0.03, 0.22, dir.y) * (1.0 - smoothstep(6000.0, 8800.0, uCamY));
-        vec3 white = mix(vec3(1.0), uSunCol, 0.55) * (0.92 + 0.35 * pow(toSun, 8.0));
+        vec3 white = mix(vec3(uBright), uSunCol, 0.55) * (0.92 + 0.35 * pow(toSun, 8.0));
         ice *= uHigh.x;
         col = mix(col, white, 0.42 * ice);
         sun *= 1.0 - 0.5 * ice;
@@ -242,7 +276,15 @@ void main() {
     // A milky band just above the horizon, thinning out as you climb.
     float above = max(dir.y + uDip, 0.0);
     col = mix(col, fogColor(dir) * 1.03, exp(-above * 40.0) * 0.5);
-    col += mix(vec3(1.0), uSunCol, 0.6) * sun * uHigh.y * 4.0;
+    if (uMoon > 0.0 && sun > 0.0) {
+        // Grey seas on it, fixed to the disc.
+        vec3 across = normalize(cross(uSunDir, vec3(0.0, 1.0, 0.0)));
+        vec2 face = vec2(dot(dir, across), dot(dir, cross(across, uSunDir))) * 95.0;
+        float seas = smoothstep(0.42, 0.66, 0.65 * tnoise(face + 21.3).x + 0.35 * tnoise(face * 2.7 + 5.0).y);
+        col = mix(col, vec3(0.93, 0.92, 0.86) * (1.0 - 0.36 * seas), sun * uHigh.y * uMoon);
+        sun *= 1.0 - uMoon;
+    }
+    col += mix(vec3(1.0), uSunCol, 0.6) * sun * uHigh.y * 4.0 * uBright;
     frag = vec4(film(col) + dither(), 1.0);
 }
 """
@@ -301,7 +343,7 @@ void main() {
      * square of treetops (uTrees: which way each crown faces, its height, its tone). Everything
      * broader, and lakes, mountains and cloud shadows, uses the unwrapped vWorld.
      */
-    const val TERRAIN_FS = HEAD + NOISE_GLSL + TERRAIN_GLSL + ATMOS_GLSL + CLOUD_SHADE_GLSL + TNOISE_GLSL + """
+    const val TERRAIN_FS = HEAD + NOISE_GLSL + TERRAIN_GLSL + ATMOS_GLSL + CLOUD_SHADE_GLSL + TNOISE_GLSL + LAMPS_GLSL + """
 in vec3 vRel;
 in vec3 vNormal;
 in vec2 vWrap;
@@ -311,6 +353,7 @@ in vec2 vBend;
 in float vMountain;
 out vec4 frag;
 uniform sampler2D uTrees;
+uniform float uLamps; // how much of the villages' lamps shows: 0 by day
 vec3 fieldColour(float k) {
     if (k < 0.22) return vec3(0.33, 0.42, 0.22);
     if (k < 0.40) return vec3(0.29, 0.38, 0.20);
@@ -342,6 +385,7 @@ void main() {
     float treeK = 0.0; // how much of this pixel is trees, lit as crowns below
     float fieldWood = 0.0;
     float road = 0.0;
+    float street = 0.0; // light from a village's street lamps
     float fieldVis = 1.0 - smoothstep(70.0, 320.0, px);
     if (fieldVis > 0.0) {
         // The land's own shape: boundaries bend with it, and each 400 m strip of fields
@@ -465,6 +509,12 @@ void main() {
             n = normalize(mix(n, normalize(pitch), roof * seen * town));
             treeK = mix(treeK, (1.0 - house) * smoothstep(0.35, 0.55, trees.b) * seen, town);
             col = mix(col, vec3(0.13, 0.20, 0.10) * mix(0.35, 1.65, trees.b), town * treeK);
+            if (uLamps > 0.0) {
+                // A pool of light under every lamp: NightLights.towns puts the lamps there. Far off, their average.
+                vec2 post = abs(fract(w / 48.0 + 0.5) - 0.5) * 48.0;
+                float pool = exp(-(lane.x * lane.x + post.y * post.y) / 150.0) + exp(-(lane.y * lane.y + post.x * post.x) / 150.0);
+                street = town * uLamps * mix(0.36 * (1.0 - smoothstep(60.0, 160.0, px)), 1.25 * pool, 1.0 - smoothstep(8.0, 30.0, px));
+            }
         }
     }
 
@@ -532,7 +582,9 @@ void main() {
     n = normalize(n + vec3(trees.r - 0.5, 0.0, trees.g - 0.5) * 1.9 * treeK);
     float diff = max(dot(n, uSunDir), 0.0);
     float sunlit = sunThroughClouds(vWorld, vHeight);
-    col *= 0.48 * uSkyLight + 0.72 * uSunCol * diff * sunlit;
+    vec3 lamps = vec3(1.0, 0.72, 0.40) * street;
+    if (uBeam.w + uField.w > 0.0) lamps += lampLight(vRel, n);
+    col *= 0.48 * uSkyLight + 0.72 * uSunCol * diff * sunlit + lamps;
 
     // Lakes: the sky reflected, more so at a glancing angle, and the sun's glint.
     if (lake > 0.12) {
@@ -582,7 +634,7 @@ void main() {
 }
 """
 
-    const val FLAT_FS = HEAD + NOISE_GLSL + ATMOS_GLSL + CLOUD_SHADE_GLSL + """
+    const val FLAT_FS = HEAD + NOISE_GLSL + ATMOS_GLSL + CLOUD_SHADE_GLSL + LAMPS_GLSL + """
 in vec2 vLocal;
 in vec2 vWorld;
 in vec3 vRel;
@@ -646,14 +698,15 @@ void main() {
         if (x < 0.0 || x > 3000.0) col = vec3(0.33, 0.33, 0.32) * grain;
         if (white) col = vec3(0.86) * grain * (0.9 + 0.1 * fnoise(vLocal * 0.7));
     }
-    col *= 0.48 * uSkyLight + 0.72 * uSunCol * uSunDir.y * sunThroughClouds(vWorld, 0.0);
+    col *= 0.48 * uSkyLight + 0.72 * uSunCol * uSunDir.y * sunThroughClouds(vWorld, 0.0) + lampLight(vRel, vec3(0.0, 1.0, 0.0));
     frag = vec4(film(applyFog(col, vRel)), 1.0);
 }
 """
 
     /**
      * Solid objects. The fourth colour channel is gloss, 0 (matt) to 1 (canopy glass).
-     * Gloss below zero marks a light: drawn at full brightness, unlit. With uUnlit set
+     * Gloss below zero marks a light: drawn at full brightness, unlit; below -1.5, a window:
+     * glass by day, and lit from inside at night. With uUnlit set
      * (the afterburner flame) the fourth channel is opacity instead. With uDetail set
      * (the aircraft), surfaces of gloss 0.25-0.35 (the skin) get panel lines and a
      * two-tone camouflage, worked out from their position in the model.
@@ -679,7 +732,7 @@ void main() {
 }
 """
 
-    const val LIT_FS = HEAD + NOISE_GLSL + ATMOS_GLSL + """
+    const val LIT_FS = HEAD + NOISE_GLSL + ATMOS_GLSL + LAMPS_GLSL + """
 in vec3 vNormal;
 in vec4 vColor;
 in vec3 vRel;
@@ -695,6 +748,8 @@ uniform vec3 uGround;
 uniform highp sampler2DShadow uShadow; // see DEPTH_VS
 uniform mat4 uLight;
 uniform float uShadowTexel; // metres; 0 where nothing casts shadows on this
+uniform float uLamps; // how much the lamps show: 0 by day
+uniform vec4 uCabin; // light inside the cockpit, and how bright its instruments are
 out vec4 frag;
 // How much sun gets past the rest of the aircraft: 1 none in the way, 0 in its shadow.
 float sunReaches(vec3 n) {
@@ -739,8 +794,14 @@ void main() {
     }
     float alpha = uAlpha;
     vec3 col;
+    float window = 0.0;
+    if (gloss < -1.5) {
+        // Somebody is in behind two windows in three.
+        window = uLamps * step(0.34, lattice(ivec2(floor(vLocal.xy / 3.7))));
+        gloss = 0.9;
+    }
     if (gloss < 0.0) {
-        col = albedo;
+        col = albedo * uCabin.w;
     } else {
         vec3 n = normalize(vNormal);
         if (!gl_FrontFacing) n = -n;
@@ -782,7 +843,9 @@ void main() {
         vec3 hemi = mix(uGround * 2.5, uZenith * 0.6 + uHorizon * 0.5, 0.5 + 0.5 * n.y);
         // Light from the whole sky is paler than the sky overhead; unmixed, it turned grey paint blue.
         hemi = mix(vec3(dot(hemi, vec3(0.3, 0.5, 0.2))), hemi, 0.5);
-        col = albedo * (hemi * 0.75 + sunCol * diff * 0.85);
+        vec3 lamps = uCabin.rgb;
+        if (uBeam.w + uField.w > 0.0) lamps += lampLight(vRel, n);
+        col = albedo * (hemi * 0.75 + sunCol * diff * 0.85 + lamps);
         vec3 h = normalize(l + v);
         float spec = pow(max(dot(n, h), 0.0), mix(12.0, 160.0, gloss)) * gloss * 1.5;
         spec *= step(0.0, dot(n, l)) * shade;
@@ -794,6 +857,7 @@ void main() {
             col = albedo * 0.35 + env * (0.10 + 0.90 * fres) + sunCol * spec;
             alpha = uAlpha * mix(0.45, 1.0, fres);
         }
+        col = mix(col, vec3(1.0, 0.78, 0.46), window);
     }
     frag = vec4(film(applyFog(col, vRel)), alpha);
 }
@@ -912,7 +976,7 @@ void main() {
     // Little light gets down to the base of a tall cloud.
     float depth = 0.45 + 0.55 * smoothstep(-40.0, 650.0, vRise);
     vec3 shadowSide = mix(vec3(0.61, 0.65, 0.73) * uSkyLight, uZenith * 0.5 + 0.35 * uSkyLight, 0.3);
-    vec3 col = mix(mix(shadowSide, shadowSide * (0.4 + 0.6 * uSunCol), 0.6) * (0.80 + 0.25 * depth), mix(vec3(1.0), uSunCol, 0.5) * 1.02, lit * depth + 0.12 * (1.0 - depth));
+    vec3 col = mix(mix(shadowSide, shadowSide * (0.4 + 0.6 * uSunCol), 0.6) * (0.80 + 0.25 * depth), mix(vec3(uBright), uSunCol, 0.5) * 1.02, lit * depth + 0.12 * (1.0 - depth));
     col *= 1.0 - uDark * (1.0 - 0.75 * smoothstep(300.0, 5000.0, vRise));
     // Sunlight coming through: clouds near the sun are brighter than the sky, their thin rims
     // most. The cloud's own rim, not each puff's, or it would look like froth.
@@ -969,7 +1033,7 @@ void main() {
         float slope = (d - thick(at + sun * 260.0)) * mix(5.0, 3.4, uSunDir.y);
         float lit = clamp(0.60 + slope + 1.5 * (d - 0.5) + 0.5 * rough, 0.0, 1.0);
         vec3 shade = mix(vec3(0.61, 0.65, 0.73) * uSkyLight, uZenith * 0.5 + 0.35 * uSkyLight, 0.3);
-        col = mix(shade * 0.86, mix(vec3(1.0), uSunCol, 0.5), lit);
+        col = mix(shade * 0.86, mix(vec3(uBright), uSunCol, 0.5), lit);
     } else {
         col = uZenith * (1.16 - 0.75 * (d - cut) * (1.0 - 0.45 * uDeck.z) + 0.25 * (tnoise(at / 1200.0).w - 0.5));
     }
@@ -1002,6 +1066,84 @@ void main() {
     float fog = fogAmount(vRel);
     vec3 col = mix(uColour, fogColor(normalize(vRel)), fog);
     frag = vec4(film(col), a * (1.0 - 0.7 * fog));
+}
+"""
+
+    /**
+     * Lamps as points that glow, in the frame of whatever they stand on: seen from much further off
+     * than the lamp itself would be. They add to what is behind them. aHow is the way a lamp faces (both
+     * 0 for all round) and, for the glide-slope lights, the angle above which one is white, not red.
+     */
+    const val LAMP_VS = HEAD + """
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec4 aColor; // and how strong it is
+layout(location = 2) in vec3 aHow;
+uniform mat4 uViewProj;
+uniform mat4 uModel;
+uniform vec4 uShow; // how much they show; the size of a dot of a 1080-line picture; and how far they reach, metres; magnification
+flat out vec4 vColor;
+flat out vec3 vRel;
+void main() {
+    vec3 rel = (uModel * vec4(aPos, 1.0)).xyz;
+    rel.y -= dot(rel.xz, rel.xz) / 12742000.0;
+    float d = max(length(rel), 1.0);
+    vec3 to = -rel / d;
+    float k = aColor.a * uShow.x * (1.0 - smoothstep(0.7, 1.0, d / uShow.z));
+    if (dot(aHow.xy, aHow.xy) > 0.1) k *= smoothstep(0.0, 0.30, dot(mat3(uModel) * vec3(aHow.xy, 0.0), to));
+    vec3 col = aColor.rgb;
+    if (aHow.z > 0.0) col = mix(vec3(1.0, 0.10, 0.05), vec3(1.0, 0.95, 0.84), smoothstep(aHow.z - 0.0008, aHow.z + 0.0008, to.y));
+    // Fainter with distance, though the eye makes less of that than a light meter does.
+    float seen = k * pow(2600.0 * uShow.w / d, 0.9);
+    vColor = vec4(col, min(seen, 1.0));
+    vRel = rel;
+    gl_PointSize = uShow.y * clamp(3.0 + 5.0 * sqrt(seen), 3.0, 26.0);
+    gl_Position = k < 0.004 ? vec4(2.0, 2.0, 2.0, 1.0) : uViewProj * vec4(rel, 1.0);
+    // A little nearer than it is, or far off it would sink into the ground it stands on.
+    if (k >= 0.004) {
+        vec4 n = uViewProj * vec4(rel * (1.0 - max(0.012, min(1.6 / d, 0.3))), 1.0);
+        gl_Position.z = n.z / n.w * gl_Position.w;
+    }
+}
+"""
+
+    const val LAMP_FS = HEAD + ATMOS_GLSL + """
+flat in vec4 vColor;
+flat in vec3 vRel;
+out vec4 frag;
+void main() {
+    vec2 q = gl_PointCoord * 2.0 - 1.0;
+    float r2 = dot(q, q);
+    if (r2 > 1.0) discard;
+    float edge = 1.0 - r2;
+    float glow = exp(-r2 * 14.0) + 0.16 * edge * edge;
+    // The middle of a bright lamp is white, whatever its colour.
+    vec3 col = mix(vColor.rgb, vec3(1.0), 0.45 * exp(-r2 * 26.0) * vColor.a);
+    frag = vec4(film(col) * (glow * vColor.a * (1.0 - fogAmount(vRel))), 1.0);
+}
+"""
+
+    /** Stars, as points on the sky: aPos is the way to one, GL axes, and aColor.a how bright it is. */
+    const val STAR_VS = HEAD + """
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec4 aColor;
+uniform mat4 uViewProj;
+uniform vec4 uShow; // how much they show; the size of a dot; how far the horizon is below level
+flat out vec4 vColor;
+void main() {
+    // Few get through the haze low down.
+    float k = aColor.a * uShow.x * smoothstep(0.01, 0.30, aPos.y + uShow.z);
+    vColor = vec4(aColor.rgb, min(k * 3.0, 1.0));
+    gl_PointSize = uShow.y * (3.0 + 3.4 * k);
+    gl_Position = k < 0.01 ? vec4(2.0, 2.0, 2.0, 1.0) : (uViewProj * vec4(aPos * 1000.0, 1.0)).xyww;
+}
+"""
+
+    const val STAR_FS = HEAD + """
+flat in vec4 vColor;
+out vec4 frag;
+void main() {
+    vec2 q = gl_PointCoord * 2.0 - 1.0;
+    frag = vec4(vColor.rgb * (vColor.a * exp(-dot(q, q) * 3.0)), 1.0);
 }
 """
 }

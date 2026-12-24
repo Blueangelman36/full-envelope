@@ -238,6 +238,9 @@ object Meshes {
     /** Aircraft standing on the apron: which, and where (metres north and east). They face the runway. */
     val PARKED = listOf(Triple("asf", 760.0, 124.0), Triple("asf", 786.0, 124.0), Triple("asf", 812.0, 124.0), Triple("m3r", 950.0, 124.5))
 
+    /** How far along the runway the apron's floodlights stand; LAMPS_GLSL has the numbers too. */
+    val MASTS = listOf(660.0, 880.0, 1140.0)
+
     /**
      * The airfield's buildings and what stands about on its apron, in the world frame (x north,
      * y east, z down). All on the flat ground round the runway, so they can throw shadows on it.
@@ -252,6 +255,7 @@ object Meshes {
         val white = rgb(0.84f, 0.84f, 0.82f, 0.2f)
         val yellow = rgb(0.82f, 0.62f, 0.10f, 0.2f)
         val glass = rgb(0.16f, 0.24f, 0.29f, 0.9f)
+        val window = rgb(0.16f, 0.24f, 0.29f, -2f)
         val light = rgb(1.0f, 0.96f, 0.82f, -1f)
 
         // Hangars: straight walls under an arched roof, with sliding doors towards the apron.
@@ -285,7 +289,7 @@ object Meshes {
         m.box(Vec3(1400.0, 130.0, -32.8), Vec3(6.6, 6.6, 0.3), roof)
         // Terminal: two rows of windows, a canopy over the doors, plant on the roof.
         m.box(Vec3(1250.0, 175.0, -5.0), Vec3(80.0, 25.0, 5.0), concrete)
-        for (z in listOf(-2.6, -7.2)) m.box(Vec3(1250.0, 149.95, z), Vec3(76.0, 0.15, 1.3), glass)
+        for (z in listOf(-2.6, -7.2)) m.box(Vec3(1250.0, 149.95, z), Vec3(76.0, 0.15, 1.3), window)
         for (k in 0..19) m.box(Vec3(1174.0 + 8.0 * k, 149.85, -4.9), Vec3(0.25, 0.25, 4.9), white)
         m.box(Vec3(1250.0, 146.0, -4.8), Vec3(16.0, 4.0, 0.25), white)
         m.box(Vec3(1250.0, 175.0, -10.3), Vec3(81.0, 26.0, 0.3), roof)
@@ -306,7 +310,7 @@ object Meshes {
         truck(900.0, 132.0, white, true)
         truck(1010.0, 118.0, yellow, false)
         truck(1100.0, 130.0, rgb(0.62f, 0.10f, 0.08f, 0.3f), false)
-        for (x in listOf(660.0, 880.0, 1140.0)) {
+        for (x in MASTS) {
             m.cylinder(Vec3(x, 138.0, 0.0), Vec3(x, 138.0, -20.0), 0.25, concrete, 8)
             m.box(Vec3(x, 137.4, -20.0), Vec3(2.2, 0.3, 0.5), light)
         }
@@ -378,10 +382,9 @@ object Meshes {
             m.box(Vec3(ax, 0.0, -3.1), Vec3(0.4, 2.5, 0.25), light)
             if (k == 5) m.box(Vec3(ax, 0.0, -3.1), Vec3(0.4, 15.0, 0.25), light)
         }
-        // Glide-slope lights (PAPI) left of the touchdown zone: two red, two white = on path.
-        for ((i, c) in listOf(light, light, red, red).withIndex()) {
-            m.box(Vec3(400.0, -32.0 - i * 9.0, -0.6), Vec3(0.6, 1.5, 0.6), c)
-        }
+        // The glide-slope lights' housings, left of the touchdown zone at each end; the lamps are NightLights.glideSlope.
+        for (k in NightLights.GLIDE_SLOPE.indices) for ((px, side) in listOf(400.0 to -1.0, FlightSim.RUNWAY_LENGTH_M - 400.0 to 1.0))
+            m.box(Vec3(px, side * NightLights.papiY(k), -0.6), Vec3(0.6, 1.5, 0.6), rgb(0.80f, 0.42f, 0.10f, 0.2f))
 
         // Trees in clumps around the airfield.
         val rnd = Random(2009)
