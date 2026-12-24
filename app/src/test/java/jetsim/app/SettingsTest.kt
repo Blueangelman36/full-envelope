@@ -29,7 +29,7 @@ class SettingsTest {
     fun whatIsSavedComesBack() {
         for (kind in WeatherKind.entries) {
             val kept = HashMap<String, Any?>()
-            val s = Settings(hour = 17.5, weather = kind.weather)
+            val s = Settings(hour = 17.5, weather = kind.weather, surpriseFailure = true)
             s.save(prefs(kept))
             val back = Settings.load(prefs(kept))
             assertEquals(s, back)

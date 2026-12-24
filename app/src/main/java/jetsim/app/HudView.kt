@@ -22,6 +22,7 @@ import jetsim.physics.ChallengeKind
 import jetsim.physics.ChallengeState
 import jetsim.physics.Dogfight
 import jetsim.physics.EngineKind
+import jetsim.physics.FailureKind
 import jetsim.physics.FlightSim
 import jetsim.physics.MountainRun
 import jetsim.physics.PilotInput
@@ -71,7 +72,7 @@ class HudView(
 ) : View(context) {
 
     private enum class Action { GEAR, FLAPS, BRAKE, SPEEDBRAKE, VIEW, DROP, MENU }
-    private enum class Page { MAIN, SETTINGS, AIRCRAFT, CHALLENGES, ENVIRONMENT }
+    private enum class Page { MAIN, SETTINGS, AIRCRAFT, CHALLENGES, ENVIRONMENT, FAILURES }
     private class Button(val action: Action, val rect: RectF)
     private class MenuItem(val label: String, val rect: RectF, val slide: Slide?, val onTap: () -> Unit)
     /** @property slide makes it a bar to drag instead of a button to tap */
@@ -725,15 +726,16 @@ class HudView(
         val right = nx + ppd * 11.5f
         val speed = if (metric) t.calibratedKt * KMH_PER_KT else t.calibratedKt
         val height = if (metric) t.altitudeFt * M_PER_FT else t.altitudeFt
-        glassText(canvas, speed.roundToInt().toString(), left, ny + size * 0.35f, size * 1.15f, Paint.Align.RIGHT)
+        fun air(figure: String) = if (t.failures.airData) "---" else figure
+        glassText(canvas, air(speed.roundToInt().toString()), left, ny + size * 0.35f, size * 1.15f, Paint.Align.RIGHT)
         canvas.drawRect(left - ppd * 3.9f, ny - size * 0.75f, left + ppd * 0.4f, ny + size * 0.65f, line)
-        glassText(canvas, height.roundToInt().toString(), right, ny + size * 0.35f, size * 1.15f, Paint.Align.RIGHT)
+        glassText(canvas, air(height.roundToInt().toString()), right, ny + size * 0.35f, size * 1.15f, Paint.Align.RIGHT)
         canvas.drawRect(right - ppd * 4.9f, ny - size * 0.75f, right + ppd * 0.3f, ny + size * 0.65f, line)
         fun below(n: Int) = ny + size * (0.9f + 1.15f * n)
-        glassText(canvas, "M%.2f".format(t.mach), left, below(1), size * 0.9f, Paint.Align.RIGHT)
+        glassText(canvas, air("M%.2f".format(t.mach)), left, below(1), size * 0.9f, Paint.Align.RIGHT)
         glassText(canvas, "G%.1f".format(t.loadFactor), left, below(2), size * 0.9f, Paint.Align.RIGHT)
         glassText(canvas, "α%.0f".format(t.alphaDeg), left, below(3), size * 0.9f, Paint.Align.RIGHT)
-        glassText(canvas, climb(t), right, below(1), size * 0.9f, Paint.Align.RIGHT)
+        glassText(canvas, air(climb(t)), right, below(1), size * 0.9f, Paint.Align.RIGHT)
         radar(t)?.let { glassText(canvas, "R$it", right, below(2), size * 0.9f, Paint.Align.RIGHT) }
     }
 
@@ -771,6 +773,8 @@ class HudView(
         val half = dial + side * cell
         fill.color = Color.argb(105, 8, 12, 16)
         canvas.drawRoundRect(cx - half, margin, cx + half, margin + unit * STRIP, unit * 0.3f, unit * 0.3f, fill)
+        // Speed, Mach, height and climb come from probes in the airstream, which can be blocked.
+        fun air(figure: String) = if (t.failures.airData) "---" else figure
         fun cell(i: Int, name: String, value: String, color: Int = hudColor) {
             val x = if (i < 4) cx - dial - (3.5f - i) * cell else cx + dial + (i - 3.5f) * cell
             if (i < 4 - side || i > 3 + side) return
@@ -783,11 +787,11 @@ class HudView(
         if (sweep != null) cell(0, "WING", "%d°".format((sweep.forwardDeg + (sweep.aftDeg - sweep.forwardDeg) * t.wingSweep).roundToInt()))
         else cell(0, "ALPHA", "%.0f°".format(t.alphaDeg))
         cell(1, "G", "%.1f".format(t.loadFactor), if (t.loadFactor > spec.maxLoadFactor) warnColor else hudColor)
-        cell(2, "MACH", "%.2f".format(t.mach))
-        cell(3, if (metric) "KM/H" else "KNOTS", (if (metric) t.calibratedKt * KMH_PER_KT else t.calibratedKt).roundToInt().toString())
+        cell(2, "MACH", air("%.2f".format(t.mach)))
+        cell(3, if (metric) "KM/H" else "KNOTS", air((if (metric) t.calibratedKt * KMH_PER_KT else t.calibratedKt).roundToInt().toString()))
         val alt = if (metric) t.altitudeFt * M_PER_FT else t.altitudeFt
-        cell(4, if (metric) "METRES" else "FEET", if (alt < 1000) alt.roundToInt().toString() else "%,d".format((alt / 10).roundToInt() * 10))
-        cell(5, if (metric) "M/S" else "FT/MIN", climb(t))
+        cell(4, if (metric) "METRES" else "FEET", air(if (alt < 1000) alt.roundToInt().toString() else "%,d".format((alt / 10).roundToInt() * 10)))
+        cell(5, if (metric) "M/S" else "FT/MIN", air(climb(t)))
         val low = radar(t)
         // With one place for both, the height above the ground matters more near it.
         val last = if (side == 3 && low != null && t.heightAboveGroundM < 305) 6 else 7
@@ -1044,7 +1048,14 @@ class HudView(
         val spec = FlightSession.sim.spec
         if (t.loadFactor > spec.maxLoadFactor) warnings += "OVER-G" to warnColor
         if (t.mach > spec.maxMach || t.equivalentKt > spec.maxEquivalentKt) warnings += "OVERSPEED" to flashing(warnColor)
-        if (spec.engineKind == EngineKind.ROCKET) {
+        val broken = t.failures
+        if (broken.engines.size == spec.engineCount) warnings += (if (spec.engineCount == 1) "ENGINE OUT" else "ALL ENGINES OUT") to flashing(warnColor)
+        else if (broken.engines.isNotEmpty()) warnings += "ENGINE ${broken.engines.sorted().joinToString("+") { "${it + 1}" }} OUT" to warnColor
+        if (broken.gear) warnings += "GEAR JAMMED" to warnColor
+        if (broken.flaps) warnings += "FLAPS JAMMED" to amberColor
+        if (broken.airData) warnings += "NO AIR DATA" to amberColor
+        if (broken.engines.size == spec.engineCount) Unit
+        else if (spec.engineKind == EngineKind.ROCKET) {
             if (t.fuelKg <= 0.0 && t.timeS < 30.0 && !t.onGround) warnings += "GLIDING" to amberColor
         } else if (t.flameout) warnings += "FLAMEOUT" to warnColor
         else if (t.fuelKg < t.fuelCapacityKg * 0.15) warnings += "FUEL LOW" to amberColor
@@ -1188,6 +1199,7 @@ class HudView(
             page == Page.AIRCRAFT -> "AIRCRAFT"
             page == Page.ENVIRONMENT -> "ENVIRONMENT"
             page == Page.CHALLENGES -> "CHALLENGES"
+            page == Page.FAILURES -> "FAILURES"
             challenge?.finished == true -> result
             t.crashed && challenge?.yours == 0.0 -> "SHOT DOWN"
             t.crashed -> "CRASHED: ${t.crashReason}"
@@ -1200,6 +1212,7 @@ class HudView(
             Page.SETTINGS -> settingsEntries()
             Page.AIRCRAFT -> aircraftEntries()
             Page.CHALLENGES -> challengeEntries()
+            Page.FAILURES -> failureEntries(t)
             Page.ENVIRONMENT -> environmentEntries()
         }
         menuItems.clear()
@@ -1241,6 +1254,7 @@ class HudView(
 
         var y = min(top + rows * (rowH + gap) + unit, height - margin - unit * 2.4f)
         val note = when (page) {
+            Page.FAILURES -> "Tap to break something now. It stays broken until you mend it or start a new flight. The surprise comes within three minutes of take-off."
             Page.CHALLENGES -> "Both are flown in the stealth fighter, in still, fair weather. Your best times are kept on this phone."
             Page.ENVIRONMENT -> if (challenge != null) "The challenges are always flown in still, fair weather; this is for your other flights." else runwayWind(settings.weather)
             Page.MAIN -> challenge?.kind?.how ?: "Tilt to fly · drag the picture to move the camera · Back again to quit."
@@ -1274,6 +1288,7 @@ class HudView(
         for (s in spec.starts) e += Entry(spec.startLabel(s)) { applyStart(s) }
         e += Entry("Aircraft: ${spec.name}") { page = Page.AIRCRAFT }
         e += Entry("Challenges") { page = Page.CHALLENGES }
+        e += Entry("Failures: " + if (t.failures.any) "something is broken" else if (settings.surpriseFailure) "surprise" else "none", highlight = t.failures.any) { page = Page.FAILURES }
         e += Entry("Other aircraft: ${settings.traffic.label}") { change(settings.copy(traffic = settings.traffic.next())) }
         e += Entry("Centre the tilt here") { tilt.calibrate() }
         e += Entry("Settings") { page = Page.SETTINGS }
@@ -1344,6 +1359,29 @@ class HudView(
         val along = if (abs(ahead) < 0.5) "no headwind" else if (ahead > 0) "headwind ${kt(ahead)}" else "tailwind ${kt(ahead)}"
         val across = if (abs(right) < 0.5) "no crosswind" else "crosswind ${kt(right)} from the ${if (right > 0) "right" else "left"}"
         return "On the runway: $along, $across. The wind is stronger higher up."
+    }
+
+    private fun failureEntries(t: Telemetry): List<Entry> {
+        val f = t.failures
+        val spec = FlightSession.sim.spec
+        fun part(name: String, kind: FailureKind, broken: Boolean, how: String) = Entry("$name: ${if (broken) how else "working"}", highlight = broken) {
+            FlightSession.commands.add(if (broken) Command.Mend(kind) else Command.Fail(kind))
+        }
+        val out = f.engines.size
+        return listOfNotNull(
+            Entry(if (settings.surpriseFailure) "Surprise on each flight: on" else "Surprise on each flight: off") { change(settings.copy(surpriseFailure = !settings.surpriseFailure)) },
+            // Each tap stops one more, by chance; when none is left, they all start again.
+            Entry(when {
+                out == 0 -> if (spec.engineCount == 1) "Engine: running" else "Engines: all ${spec.engineCount} running"
+                out == spec.engineCount -> if (out == 1) "Engine: out" else "Engines: all out"
+                else -> "Engines stopped: ${f.engines.sorted().joinToString(", ") { "${it + 1}" }} of ${spec.engineCount}"
+            }, highlight = out > 0) { FlightSession.commands.add(if (out == spec.engineCount) Command.Mend(FailureKind.ENGINE) else Command.Fail(FailureKind.ENGINE)) },
+            part("Landing gear", FailureKind.GEAR, f.gear, "jammed"),
+            if (spec.hasFlaps) part("Flaps", FailureKind.FLAPS, f.flaps, "jammed") else null,
+            part("Speed and height readings", FailureKind.AIR_DATA, f.airData, "dead"),
+            Entry("Mend everything") { FlightSession.commands.add(Command.Mend()) },
+            Entry("Back") { page = Page.MAIN },
+        )
     }
 
     private fun settingsEntries(): List<Entry> {

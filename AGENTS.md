@@ -202,6 +202,12 @@ only pass/fail.
   run it after moving a wing, a fin or a mark.
 - **`SceneRenderer.nearFor`** moves the near limit of the fly-by and tower cameras out with
   distance. At a fixed 1 m, depth is too coarse for paint 2 cm off the skin 1 km away.
+- **With nothing broken the flight model must come out exactly as before there were failures**: `enginesRunning`
+  returns 1 and the yaw is skipped (`enginesWell`). Compare the performance figures the tests print after a change there.
+- **Engines are counted from the left wing**, from 0 (`AircraftSpec.engineAt`); `nozzles` are in another order, and the heavy
+  bomber has one for two engines. Ask `AircraftSpec.running` whether a nozzle's engine is alive.
+- **Telemetry keeps the true speed and height when the readings are dead** (`failures.airData`): what shows them must ask,
+  as `Cockpits.air` and `HudView.drawStrip` do. The cockpit's lettering has no J.
 - **Lamps** (`NightLights.kt`, since 2026-12-24) are points drawn with LAMP_VS, added to the picture. `Daylight.lamps` is how
   much they show and `Daylight.bright` how bright a white thing in full light is: by day 0 and 1 exactly, so that day
   pictures stay as they were. Anything drawn in a fixed colour that doesn't glow must be multiplied by `bright`.

@@ -142,6 +142,21 @@ From 21:30 to 4:45 there is a moon in the north-east, with stars. Lamps start to
 - **Landing lights** come on with the wheels. The cockpit is lit red in the older aircraft and
   dim white in the ones with screens.
 
+### Failures (MENU → Failures)
+
+Nothing breaks unless you ask. Tap a line to break that thing now, tap again to mend it; a new flight starts with
+everything working. **Surprise on each flight** picks one thing for you, within three minutes of take-off.
+
+| What | What it does | What to do |
+|---|---|---|
+| Engines | Each tap stops one more, by chance. The nose swings towards the dead engine and it smokes for a while; then the rudder is held against it for you | Fly on. Slow and at full power the rudder may not be enough: ease the throttle back. The Mach 3 reconnaissance jet can't take off on one engine, so stop |
+| Landing gear | Jams where it is | If it is up, land without it: flat, slow, and gently (under 500 ft/min) |
+| Flaps | Jam where they are | Land faster |
+| Speed and height readings | Speed, Mach, height and climb show dashes. Heading, G, the attitude ball, the radar height and the ground speed still work | Fly by throttle and nose, and by the radar height near the ground |
+
+With no engine left you glide, and the rocket plane lets its fuel out so that it can land. The
+challenges are always flown with everything working.
+
 ### The aircraft (MENU → Aircraft)
 
 Each is described by its class, with approximate public figures; none is a copy of a real
@@ -316,7 +331,7 @@ Tap a setting to change it; each is kept between launches.
 | 1 | In-app update check, settings, README polish | **done**: seen on the owner's phone |
 | 2 | Seven aircraft: stealth fighter, swing-wing bomber, flying-wing bomber, Mach 3 reconnaissance jet, Mach 3 bomber, heavy bomber, air-launched rocket plane | **built**: all pass the flight tests; flown on the owner's phone (0.1.32; the Mach 3 bomber and the wing drop in 0.1.34) |
 | 3 | Cockpit instruments, more camera views | **done**: flown on the owner's phone (0.1.48) |
-| 4 | More airports, night with lights, failures (terrain, clouds and time of day came early) | wind, turbulence and weather **done**: flown on the owner's phone (0.1.48). Night **built** (2026-12-24), not yet flown on a phone |
+| 4 | More airports, night with lights, failures (terrain, clouds and time of day came early) | wind, turbulence and weather **done**: flown on the owner's phone (0.1.48). Night and failures **built** (2026-12-24), not yet flown on a phone |
 
 ## What the tests check
 
@@ -374,7 +389,7 @@ storm. Then every aircraft takes off, flies hands-off for 40 seconds and lands (
 in fair, cloudy, rainy and stormy weather, in 20 knots straight across from either side, and in
 severe turbulence. `OverheadTest` checks that more cover means more cloud, that storm towers stand
 where the air is rough, that the light never jumps or gets too dark at any hour in any
-weather, and that rain stays out of the cockpit. `NightTest` checks that the glide-slope
+weather, and that rain stays out of the cockpit. `FailureTest` breaks things on every aircraft. `NightTest` checks that the glide-slope
 lights show two and two at 3°, that lamps stand where the runway, the street and the wingtip are, and that
 none show by day. `SettingsTest` checks that the weather is remembered
 and that settings from older versions still load. `SceneryTest` checks the light at
@@ -386,6 +401,11 @@ everything moved, and from the cockpit; CI keeps the pictures with each run as
 **model-previews**.
 
 ## What is not verified
+
+- **The failures of 2026-12-24 have not been on a phone.** `FailureTest` flies every aircraft with an engine
+  out in the cruise, at take-off and to a landing, and every jet to a landing with the wheels up; pictures
+  show the cockpits. How it feels by tilt is untried. The strength of the airframe on the ground is a
+  guess. Not modelled: the drag of a dead engine, a fire that spreads, one leg stuck by itself.
 
 - **The night of 2026-12-24 has not been on a phone.** It was checked by the tests and in 30
   pictures of the game's own renderer on a PC. Whether it is too dark on a phone in a bright room, and

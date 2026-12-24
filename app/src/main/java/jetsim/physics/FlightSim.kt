@@ -99,6 +99,11 @@ data class Telemetry(
     val canDrop: Boolean = false,
     /** How the air here is moving, without the gusts: metres a second in world axes. */
     val wind: Vec3 = Vec3.ZERO,
+    val failures: Failures = Failures.NONE,
+    /** How far each engine still runs, 0 to 1, from the left; empty when all of them are well. */
+    val engines: List<Double> = emptyList(),
+    /** Where on the aircraft smoke comes from an engine that has just failed; null when none does. */
+    val smokeAt: Vec3? = null,
 )
 
 /** Where and how fast an air start begins. */
@@ -114,6 +119,14 @@ class AirStart(val altM: Double, val speedMs: Double, val gammaDeg: Double, val 
 class FlightSim(val spec: AircraftSpec) {
     companion object {
         const val STEP = 1.0 / 240.0
+        /** A failed engine: seconds until it gives nothing, seconds it smokes, and until the rudder is held against it. */
+        private const val RUN_DOWN_S = 1.5
+        private const val SMOKE_S = 25.0
+        private const val YAW_TRIM_S = 1.2
+        /** Stiffness of the airframe on the ground, N/m for each kilogram of the aircraft. */
+        private const val SKIN_PER_KG = 60.0
+        /** Seconds in which the rocket plane lets out full tanks. */
+        private const val DUMP_S = 100.0
         const val GROUND_Z = 0.0
         const val RUNWAY_LENGTH_M = 3000.0
         const val RUNWAY_WIDTH_M = 45.0
@@ -274,6 +287,18 @@ class FlightSim(val spec: AircraftSpec) {
     private var engineDry = 0.0
     private var engineWet = 0.0
 
+    /** What has gone wrong; nothing, on nearly every flight. */
+    var failures = Failures.NONE; private set
+    /** How far each engine still runs: falls from 1 to 0 when it fails. */
+    private val running = DoubleArray(spec.engineCount) { 1.0 }
+    private var enginesWell = true
+    /** The flaps' place when they jammed. */
+    private var flapsStuck = 0.0
+    /** The rudder held against engines that push unevenly, radians. */
+    private var yawTrim = 0.0
+    private var smoking: Vec3? = null
+    private var smokeUntil = 0.0
+
     // Flight control system state
     private var pitchIntegrator = 0.0
     private var wasAirborne = false
@@ -303,6 +328,8 @@ class FlightSim(val spec: AircraftSpec) {
     val altitudeM get() = GROUND_Z - position.z
     /** Ground height under a world point (NED). */
     private fun groundZ(p: Vec3) = GROUND_Z - Terrain.height(p.y, p.x)
+    /** Off the ground, and on nobody's wing. */
+    val flying get() = !hanging && !wheelsLoaded && time > 1.0
     private val gearLocked get() = gearPosition > 0.98
     /** Nothing on the airframe is further than this from the centre of gravity. */
     private val reach = (spec.structurePoints + spec.gear.map { it.position }).maxOf { it.length() } + 2.0
@@ -318,7 +345,47 @@ class FlightSim(val spec: AircraftSpec) {
         gearDown = !gearDown
     }
 
+    /** Makes something go wrong now. For an engine, one that still runs, by [random]. */
+    fun fail(kind: FailureKind, random: kotlin.random.Random = kotlin.random.Random.Default) {
+        failures = when (kind) {
+            FailureKind.ENGINE -> {
+                val left = running.indices.filter { it !in failures.engines }
+                if (left.isEmpty()) return
+                failEngine(left.random(random))
+                return
+            }
+            FailureKind.GEAR -> failures.copy(gear = true)
+            FailureKind.FLAPS -> { flapsStuck = flapPosition; failures.copy(flaps = true) }
+            FailureKind.AIR_DATA -> failures.copy(airData = true)
+        }
+    }
+
+    /** Stops engine [i], counted from the left from 0. */
+    fun failEngine(i: Int) {
+        failures = failures.copy(engines = failures.engines + i)
+        enginesWell = false
+        smoking = spec.engineAt[i]
+        smokeUntil = time + SMOKE_S
+    }
+
+    /** Puts [kind] right again, or everything. A mended engine takes as long to come up as from idle. */
+    fun mend(kind: FailureKind? = null) {
+        failures = when (kind) {
+            null -> Failures.NONE
+            FailureKind.ENGINE -> failures.copy(engines = emptySet())
+            FailureKind.GEAR -> failures.copy(gear = false)
+            FailureKind.FLAPS -> failures.copy(flaps = false)
+            FailureKind.AIR_DATA -> failures.copy(airData = false)
+        }
+        if (failures.engines.isEmpty()) smoking = null
+    }
+
     fun reset(start: StartPoint) {
+        failures = Failures.NONE
+        running.fill(1.0)
+        enginesWell = true
+        yawTrim = 0.0
+        smoking = null
         air.reset()
         crashed = false
         crashReason = ""
@@ -508,12 +575,21 @@ class FlightSim(val spec: AircraftSpec) {
         val aero = Aero.compute(aeroSpec, airVelBody, omega - air.gustTurn, atm, surfaces, gearPosition, speedBrakePosition, flapPosition, Aero.groundEffect(aeroSpec, height))
         lastAero = aero
 
-        val thrust = engine(dt, atm, aero.mach)
+        val share = enginesRunning(dt)
+        val thrust = engine(dt, atm, aero.mach, share)
         lastThrust = thrust
 
         var forceBody = aero.forceBody + Vec3(thrust, 0.0, 0.0)
         if (carrying) forceBody += airVelBody * (-0.5 * atm.density * airVelBody.length() * AirLaunch.DRAG_AREA_M2)
         var momentBody = aero.momentBody + reactionControl(aero.qbar)
+        if (!enginesWell) {
+            // Engines out on one side: the others push the nose round.
+            var arm = 0.0
+            for ((i, r) in running.withIndex()) arm += spec.engineAt[i].y * r
+            val turn = if (share > 0) -thrust * arm / (spec.engineCount * share) else 0.0
+            momentBody += Vec3(0.0, 0.0, turn)
+            trimRudder(dt, turn, aero.qbar, aero.mach)
+        }
 
         val (gearForceWorld, gearMomentBody) = groundContact()
         val gearForceBody = attitude.inverseRotate(gearForceWorld)
@@ -546,6 +622,31 @@ class FlightSim(val spec: AircraftSpec) {
         }
     }
 
+    /** Engines that failed run down, mended ones come up. Returns how much of all of them runs, 1 when nothing is wrong. */
+    private fun enginesRunning(dt: Double): Double {
+        if (enginesWell) return 1.0
+        var sum = 0.0
+        for (i in running.indices) {
+            val out = i in failures.engines
+            running[i] = if (out) max(0.0, running[i] - dt / RUN_DOWN_S) else min(1.0, running[i] + dt / spec.spoolSeconds)
+            sum += running[i]
+        }
+        enginesWell = failures.engines.isEmpty() && sum > spec.engineCount - 1e-9 && abs(yawTrim) < 1e-4
+        if (enginesWell) yawTrim = 0.0
+        return sum / spec.engineCount
+    }
+
+    /**
+     * The fly-by-wire holds rudder against a dead engine, a second or two late: long enough for the
+     * nose to swing, as it does. It has 85% of the rudder for that; slower than a certain speed it
+     * isn't enough, and the pilot must take power off the other side.
+     */
+    private fun trimRudder(dt: Double, turn: Double, qbar: Double, mach: Double) {
+        val power = max(qbar, 200.0) * spec.wingAreaM2 * spec.spanM * spec.cnDr * Aero.controlEffectiveness(spec, mach)
+        val want = (-turn / power).coerceIn(-0.85 * spec.rudderMax, 0.85 * spec.rudderMax)
+        yawTrim += (want - yawTrim) * min(1.0, dt / YAW_TRIM_S)
+    }
+
     /** From the front wheels back to the rearmost, and how far the lowest are below the centre of gravity, metres. */
     private val wheelbase = spec.gear.maxOf { it.position.x } - spec.gear.minOf { it.position.x }
     private val wheelsBelow = spec.gear.maxOf { it.position.z }
@@ -560,10 +661,10 @@ class FlightSim(val spec: AircraftSpec) {
     private fun actuators(dt: Double, mach: Double, atm: Atmosphere.State) {
         fun approach(from: Double, to: Double, rate: Double) =
             if (to > from) min(to, from + rate) else max(to, from - rate)
-        gearPosition = approach(gearPosition, if (gearDown) 1.0 else 0.0, dt / spec.gearTravelS)
+        if (!failures.gear) gearPosition = approach(gearPosition, if (gearDown) 1.0 else 0.0, dt / spec.gearTravelS)
         // Flaps blow back at high speed, as real flap systems do, instead of breaking.
         val cas = Atmosphere.calibratedAirspeed(mach, atm.pressure)
-        val flapTarget = input.flaps.coerceIn(0.0, 1.0) * (1 - smoothstep(FLAP_LIMIT_START, FLAP_LIMIT_END, cas))
+        val flapTarget = (if (failures.flaps) flapsStuck else input.flaps.coerceIn(0.0, 1.0)) * (1 - smoothstep(FLAP_LIMIT_START, FLAP_LIMIT_END, cas))
         flapPosition = approach(flapPosition, flapTarget, dt / FLAP_TRAVEL_S)
         speedBrakePosition = approach(speedBrakePosition, if (input.speedBrake) 1.0 else 0.0, dt / SPEED_BRAKE_TRAVEL_S)
         val sw = spec.sweep
@@ -665,7 +766,7 @@ class FlightSim(val spec: AircraftSpec) {
         val pedals = (input.yaw + if (wheelsLoaded) 0.3 * input.roll * smoothstep(8.0, 40.0, over(velocity)) else 0.0).coerceIn(-1.0, 1.0)
         // A crosswind on the fins turns the nose into it. On the wheels the rudder holds against that.
         val hold = if (wheelsLoaded) (-spec.cnBeta / spec.cnDr * beta).coerceIn(-0.7 * spec.rudderMax, 0.7 * spec.rudderMax) else 0.0
-        val rudder = (pedals * spec.rudderMax + hold + 1.0 * slip * min(1.0, baseScale) * yawNorm(spec) - 0.1 * omega.z * yawScale)
+        val rudder = (pedals * spec.rudderMax + hold + yawTrim + 1.0 * slip * min(1.0, baseScale) * yawNorm(spec) - 0.1 * omega.z * yawScale)
             .coerceIn(-spec.rudderMax, spec.rudderMax)
 
         return Surfaces(elevator, aileron, rudder)
@@ -677,7 +778,8 @@ class FlightSim(val spec: AircraftSpec) {
         return (-0.8 * moment / (spec.cmDe * Aero.controlEffectiveness(spec, mach))).coerceIn(-spec.elevatorMax, spec.elevatorMax)
     }
 
-    private fun engine(dt: Double, atm: Atmosphere.State, mach: Double): Double {
+    /** [share]: how much of the engines runs. */
+    private fun engine(dt: Double, atm: Atmosphere.State, mach: Double, share: Double): Double {
         val t = input.throttle.coerceIn(0.0, 1.0)
         if (spec.engineKind == EngineKind.ROCKET) {
             // Off below 5%; lit, the throttle runs from the lowest stable setting to full.
@@ -685,7 +787,9 @@ class FlightSim(val spec: AircraftSpec) {
             val cmd = if (t < 0.05 || fuelKg <= 0.0 || !clear) 0.0 else spec.rocketMinThrottle + (1 - spec.rocketMinThrottle) * ((t - 0.05) / 0.95)
             engineWet += (cmd - engineWet) * min(1.0, dt / spec.spoolSeconds)
             if (cmd == 0.0 && engineWet < 0.02) engineWet = 0.0
-            val thrust = thrust(spec, 0.0, engineWet, atm, mach)
+            val thrust = thrust(spec, 0.0, engineWet, atm, mach) * share
+            // With the engine dead the rest is let out, or it would be far too heavy to land.
+            if (share == 0.0) fuelKg = max(0.0, fuelKg - spec.fuelCapacityKg / DUMP_S * dt)
             fuelKg = max(0.0, fuelKg - thrust * spec.tsfcWet * dt)
             lastFlow = thrust * spec.tsfcWet
             return thrust
@@ -702,7 +806,8 @@ class FlightSim(val spec: AircraftSpec) {
             lastFlow = 0.0
             return 0.0
         }
-        val f = Math.pow(atm.density / Atmosphere.SEA_LEVEL_DENSITY, 0.7) * ramFactor(spec, mach) * hotFactor(spec, mach, atm)
+        if (share == 0.0) engineWet = 0.0
+        val f = share * Math.pow(atm.density / Atmosphere.SEA_LEVEL_DENSITY, 0.7) * ramFactor(spec, mach) * hotFactor(spec, mach, atm)
         val dry = (spec.thrustIdleN + (spec.thrustDryN - spec.thrustIdleN) * engineDry) * f
         val wet = (spec.thrustWetN - spec.thrustDryN) * engineWet * f
         // The afterburner's own share of the fuel is what is left of the full figure for the
@@ -773,12 +878,14 @@ class FlightSim(val spec: AircraftSpec) {
             }
         }
 
+        // Stiff enough that the heaviest, lying on two points, sinks a few centimetres and not half a metre.
+        val skin = max(2.0e6, massKg * SKIN_PER_KG)
         for (point in spec.structurePoints) {
             val p = position + attitude.rotate(point)
             val depth = p.z - groundZ(p)
             if (depth <= 0) continue
             val pointVel = velocity + attitude.rotate(omega cross point)
-            if (pointVel.z > 4.0 || depth > 0.4 || (speed > 30 && !gearLocked && pointVel.z > 2.5)) {
+            if (pointVel.z > 4.0 || depth > 0.4 || (speed > 30 && !gearLocked && velocity.z > 2.5)) {
                 crash(
                     when {
                         gearLocked -> "Hit the ground"
@@ -789,7 +896,7 @@ class FlightSim(val spec: AircraftSpec) {
                 return Pair(Vec3.ZERO, Vec3.ZERO)
             }
             // A gentle scrape (tail strike, belly slide) is survivable: stiff spring and friction.
-            val normal = max(0.0, 2.0e6 * depth + 2.0e5 * pointVel.z)
+            val normal = max(0.0, skin * depth + 0.1 * skin * pointVel.z)
             val horiz = Vec3(pointVel.x, pointVel.y, 0.0)
             val f = Vec3(0.0, 0.0, -normal) + horiz.normalized() * (-0.5 * normal * tanh(horiz.length() / 0.5))
             force += f
@@ -870,12 +977,15 @@ class FlightSim(val spec: AircraftSpec) {
             stallWarning = !wheelsLoaded && !hanging && tas > 20 && (abs(alpha) > stallAngle - 3.0.rad() || stall > 0.05),
             crashed = crashed,
             crashReason = crashReason,
-            flameout = fuelKg <= 0.0,
+            flameout = fuelKg <= 0.0 || failures.engines.size == spec.engineCount,
             timeS = time,
             companion = carrier?.let { LaunchMate(AirLaunch.bomber, it.position, it.attitude, it.velocity, hanging) }
                 ?: if (carrying) LaunchMate(AirLaunch.rocket, position + attitude.rotate(AirLaunch.HANG), attitude, velocity, true) else null,
             canDrop = canDrop,
             wind = wind,
+            failures = failures,
+            engines = if (enginesWell) emptyList() else running.toList(),
+            smokeAt = if (time < smokeUntil) smoking else null,
         )
     }
 }

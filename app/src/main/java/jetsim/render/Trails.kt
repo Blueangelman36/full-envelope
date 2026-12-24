@@ -68,6 +68,7 @@ class Trails {
     }
 
     fun update(t: Telemetry, spec: AircraftSpec, burning: Boolean = false) {
+        val smokeAt = if (burning) Vec3.ZERO else t.smokeAt
         // The clock going backwards means the flight was restarted.
         if (t.timeS < lastTime) clear()
         lastTime = t.timeS
@@ -83,14 +84,14 @@ class Trails {
         val picks = if (n <= 4) spec.nozzles else spec.nozzles.sortedBy { it.y }.let { s -> listOf(s[0], s[n / 2 - 1], s[n / 2], s[n - 1]) }
         for ((i, e) in contrails.withIndex()) {
             val nozzle = picks.getOrNull(i)
-            emit(e, if (nozzle == null) t.position else t.position + t.attitude.rotate(nozzle + Vec3(-2.0, 0.0, 0.0)), contrailOn && nozzle != null, t.timeS, drop)
+            emit(e, if (nozzle == null) t.position else t.position + t.attitude.rotate(nozzle + Vec3(-2.0, 0.0, 0.0)), contrailOn && nozzle != null && spec.running(nozzle, t.engines) > 0.3, t.timeS, drop)
         }
         val vortexOn = !t.crashed && !t.onGround && t.trueKt > 150 && (t.loadFactor > maxOf(1.6, 0.5 * spec.maxLoadFactor) || abs(t.alphaDeg) > 14)
         for ((i, side) in listOf(-1.0, 1.0).withIndex()) {
             val tip = spec.wingtip
             emit(vortices[i], t.position + t.attitude.rotate(Vec3(tip.x, side * tip.y, tip.z)), vortexOn, t.timeS, drop)
         }
-        emit(smoke[0], t.position, burning, t.timeS, drop)
+        emit(smoke[0], if (smokeAt == null) t.position else t.position + t.attitude.rotate(smokeAt), smokeAt != null && !t.crashed, t.timeS, drop)
     }
 
     private fun emit(e: Emitter, pos: Vec3, on: Boolean, time: Double, drop: Boolean) {

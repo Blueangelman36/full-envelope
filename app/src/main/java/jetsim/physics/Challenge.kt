@@ -430,6 +430,7 @@ class World {
     var challenge: Challenge? = null; private set
     private var traffic: Traffic? = null
     private var clock = 0.0
+    private val surprise = Surprise()
 
     fun start(kind: ChallengeKind, sim: FlightSim) {
         challenge = Challenge.of(kind).also { it.place(sim) }
@@ -444,17 +445,19 @@ class World {
 
     private fun restarted(sim: FlightSim) {
         traffic = null
+        surprise.reset()
         clock = sim.time
     }
 
-    /** Brings everyone up to [sim]'s time, with traffic as [mode] asks. */
-    fun step(sim: FlightSim, mode: TrafficMode) {
+    /** Brings everyone up to [sim]'s time, with traffic as [mode] asks. [surprises]: something may go wrong ([Surprise]). */
+    fun step(sim: FlightSim, mode: TrafficMode, surprises: Boolean = false) {
         val dt = (sim.time - clock).coerceIn(0.0, 0.2)
         clock = sim.time
         val wanted = if (challenge != null) TrafficMode.OFF else mode
         if (wanted != (traffic?.mode ?: TrafficMode.OFF)) traffic = if (wanted == TrafficMode.OFF) null else Traffic(wanted)
         if (dt <= 0) return
         challenge?.step(dt, sim)
+        if (surprises && challenge == null) surprise.step(dt, sim)
         traffic?.step(dt, sim.position, sim.velocity)
         if (sim.crashed) return
         for (o in others()) {

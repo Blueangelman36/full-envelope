@@ -238,8 +238,8 @@ internal enum class Dial {
     val isScreen get() = this >= FLIGHT_SCREEN
 }
 
-/** An instrument with its middle [u] right of the pilot and [v] down the panel, [r] metres from there to its sides and [h] to its top. */
-internal class Gauge(val dial: Dial, val u: Double, val v: Double, val r: Double, val h: Double = r)
+/** An instrument, of [engine] (from the left; -1: of all of them), with its middle [u] right of the pilot and [v] down the panel, [r] metres from there to its sides and [h] to its top. */
+internal class Gauge(val dial: Dial, val u: Double, val v: Double, val r: Double, val h: Double = r, val engine: Int = -1)
 
 /** How the crew sits: under one clear canopy, under a framed one, or side by side on a flight deck. */
 internal enum class Shell { BUBBLE, FRAMED, DECK }
@@ -310,7 +310,7 @@ internal object Cockpits {
 
     /** Rows of small engine dials, one column for each of [n] engines and one row for each of [kinds], [r] in size. */
     private fun engines(n: Int, u: Double, v: Double, r: Double, vararg kinds: Dial): List<Gauge> =
-        kinds.indices.flatMap { row -> (0 until n).map { Gauge(kinds[row], u + (it - (n - 1) / 2.0) * r * 2.25, v + row * r * 2.3, r) } }
+        kinds.indices.flatMap { row -> (0 until n).map { Gauge(kinds[row], u + (it - (n - 1) / 2.0) * r * 2.25, v + row * r * 2.3, r, engine = it) } }
 
     private fun plate(u0: Double, v0: Double, u1: Double, v1: Double) = doubleArrayOf(u0, v0, u1, v1)
 
@@ -648,7 +648,7 @@ internal object Cockpits {
                 pen.rect(-r, -h, r, h, black)
                 if (g.dial == Dial.ENGINE_TAPES) {
                     pen.lift = 0.005
-                    tapes(spec, g) { group, u, wide ->
+                    tapes(spec, g) { group, _, u, wide ->
                         pen.rect(u - wide, -h * 0.70, u + wide, h * 0.86, dark)
                         pen.rect(u + wide, -h * 0.70, u + wide * 1.35, -h * 0.55, red)
                         pen.rect(u + wide, -h * 0.55, u + wide * 1.35, if (group == 0) h * 0.20 else h * 0.45, green)
@@ -753,9 +753,9 @@ internal object Cockpits {
      * flight ([alight]); the rest are for systems this simulator doesn't have, and stay dark.
      */
     private val CAPTIONS = arrayOf(
-        "STALL", "OVER G", "SPEED", "FUEL LO", "ENG OUT", "GEAR", "BRAKE", "AIRBRK", "BURNER", "FLAPS", "THRUST", "DROP",
-        "OIL P", "HYD 1", "HYD 2", "GEN 1", "GEN 2", "BLEED", "CABIN", "OXY", "ICE", "DOOR", "TRIM", "PITOT", "BATT", "AC BUS", "DC BUS", "APU", "RADAR", "ANTISKD")
-    private const val LIT = 12
+        "STALL", "OVER G", "SPEED", "FUEL LO", "ENG OUT", "GEAR", "BRAKE", "AIRBRK", "BURNER", "FLAPS", "THRUST", "DROP", "PITOT",
+        "OIL P", "HYD 1", "HYD 2", "GEN 1", "GEN 2", "BLEED", "CABIN", "OXY", "ICE", "DOOR", "TRIM", "BATT", "AC BUS", "DC BUS", "APU", "RADAR", "ANTISKD")
+    private const val LIT = 13
 
     /** Calls [cell] with each light of a caption panel: its number, its middle from the panel's, half its width and height. */
     private inline fun caption(g: Gauge, cell: (Int, Double, Double, Double, Double) -> Unit) {
@@ -774,26 +774,27 @@ internal object Cockpits {
     private fun alight(i: Int, spec: AircraftSpec, t: Telemetry): FloatArray? = when (i) {
         0 -> if (t.stallWarning) red else null
         1 -> if (t.loadFactor > spec.maxLoadFactor) red else null
-        2 -> if (t.equivalentKt > spec.maxEquivalentKt || t.mach > spec.maxMach) red else null
+        2 -> if (t.failures.airData) null else if (t.equivalentKt > spec.maxEquivalentKt || t.mach > spec.maxMach) red else null
         3 -> if (t.fuelKg < 0.15 * t.fuelCapacityKg) amber else null
-        4 -> if (t.flameout) red else null
-        5 -> if (t.gearPosition > 0.0 && t.gearPosition < 1.0) red else null
+        4 -> if (t.flameout || t.failures.engines.isNotEmpty()) red else null
+        5 -> if (t.failures.gear || t.gearPosition > 0.0 && t.gearPosition < 1.0) red else null
         6 -> if (t.brakes) amber else null
         7 -> if (t.speedBrakePosition > 0.02) amber else null
         8 -> if (t.afterburner > 0.05) green else null
-        9 -> if (t.flapPosition > 0.02) green else null
+        9 -> if (t.failures.flaps) amber else if (t.flapPosition > 0.02) green else null
         10 -> if (t.reactionControl) amber else null
         11 -> if (t.canDrop) green else null
+        12 -> if (t.failures.airData) amber else null
         else -> null
     }
 
     private val TAPES = arrayOf("RPM", "TEMP", "FLOW")
     private val TAPE_DIALS = arrayOf(Dial.RPM, Dial.TEMP, Dial.FLOW)
 
-    /** Calls [tape] for every engine in each of the three groups: the group, its middle and half its width. */
-    private inline fun tapes(spec: AircraftSpec, g: Gauge, tape: (Int, Double, Double) -> Unit) {
+    /** Calls [tape] for every engine in each of the three groups: the group, the engine, its middle and half its width. */
+    private inline fun tapes(spec: AircraftSpec, g: Gauge, tape: (Int, Int, Double, Double) -> Unit) {
         val n = spec.engineCount
-        for (group in 0..2) for (i in 0 until n) tape(group, g.r * ((group - 1) * 0.66 + (i - (n - 1) / 2.0) * 0.54 / n), g.r * 0.15 / n)
+        for (group in 0..2) for (i in 0 until n) tape(group, i, g.r * ((group - 1) * 0.66 + (i - (n - 1) / 2.0) * 0.54 / n), g.r * 0.15 / n)
     }
 
     // ---- What moves --------------------------------------------------------------------------------
@@ -806,8 +807,28 @@ internal object Cockpits {
         val plan = of(spec)
         pen.clear()
         onPanel(pen, plan, e)
-        for (g in plan.gauges) if (seen(PANEL_AT + Vec3(0.0, 0.0, plan.low) + Vec3.Y * g.u + PANEL_DOWN * g.v)) show(pen, spec, t, g)
+        // With its probes blocked, what needs them falls to nothing; figures are dashes ([air]).
+        val shown = if (t.failures.airData) t.copy(calibratedKt = 0.0, equivalentKt = 0.0, trueKt = 0.0, mach = 0.0, altitudeFt = 0.0, verticalSpeedFpm = 0.0) else t
+        for (g in plan.gauges) if (seen(PANEL_AT + Vec3(0.0, 0.0, plan.low) + Vec3.Y * g.u + PANEL_DOWN * g.v)) show(pen, spec, shown, g)
         controls(pen, spec, t, e, plan)
+    }
+
+    /** A figure from the probes in the airstream, or dashes when they are blocked. */
+    private fun air(t: Telemetry, figure: String) = if (t.failures.airData) "---" else figure
+
+    /** What instrument [d] shows, for [engine] alone when it is one engine's. */
+    private fun value(d: Dial, spec: AircraftSpec, t: Telemetry, engine: Int = -1): Double {
+        if (engine < 0 || t.engines.isEmpty()) return value(d, spec, t)
+        // A dead engine is turned slowly by the air and cools down; the others share what thrust there is.
+        val runs = t.engines[engine]
+        val all = t.engines.sum()
+        val v = value(d, spec, t)
+        return when (d) {
+            Dial.RPM -> 12 + (v - 12) * runs
+            Dial.TEMP -> 90 + (v - 90) * runs
+            Dial.THRUST, Dial.FLOW -> if (all > 0) v * runs * t.engines.size / all else 0.0
+            else -> v
+        }
     }
 
     private fun value(d: Dial, spec: AircraftSpec, t: Telemetry) = when (d) {
@@ -876,12 +897,12 @@ internal object Cockpits {
                     pen.text(CAPTIONS[i], 0.0, 0.0, letters(CAPTIONS[i], w, h), ink)
                 }
             }
-            Dial.SPEED_TAPE -> tape(pen, g, t.calibratedKt, 10.0, 5)
-            Dial.HEIGHT_TAPE -> tape(pen, g, t.altitudeFt, 100.0, 5)
-            Dial.ENGINE_TAPES -> tapes(spec, g) { group, u, wide ->
+            Dial.SPEED_TAPE -> tape(pen, g, t.calibratedKt, 10.0, 5, t.failures.airData)
+            Dial.HEIGHT_TAPE -> tape(pen, g, t.altitudeFt, 100.0, 5, t.failures.airData)
+            Dial.ENGINE_TAPES -> tapes(spec, g) { group, engine, u, wide ->
                 val s = scale(spec, TAPE_DIALS[group])
                 if (s != null) {
-                    val part = ((value(TAPE_DIALS[group], spec, t) - s.lo) / (s.hi - s.lo)).coerceIn(0.0, 1.0)
+                    val part = ((value(TAPE_DIALS[group], spec, t, engine) - s.lo) / (s.hi - s.lo)).coerceIn(0.0, 1.0)
                     pen.rect(u - wide, g.h * (0.86 - 1.56 * part), u + wide, g.h * 0.86, white)
                 }
             }
@@ -891,7 +912,7 @@ internal object Cockpits {
                 val h = g.h * 0.44
                 for (i in 0..2) {
                     val v = g.h * (i - 1) * 0.62
-                    val value = when (i) { 0 -> "%.0f".figures(t.calibratedKt); 1 -> "%.0f".figures(t.altitudeFt); else -> "%.2f".figures(t.mach) }
+                    val value = when (i) { 0 -> "%.0f".figures(t.calibratedKt); 1 -> "%.0f".figures(t.altitudeFt); else -> "%.2f".figures(t.mach) }.let { air(t, it) }
                     pen.text(when (i) { 0 -> "KT"; 1 -> "FT"; else -> "M" }, -r * 0.92, v, min(h * 0.72, r * 0.22), faint, -1)
                     pen.text(value, r * 0.92, v, min(h, r * 1.30 * 6 / (value.length * 5.6)), col, 1)
                 }
@@ -904,7 +925,7 @@ internal object Cockpits {
             Dial.SYSTEMS_SCREEN -> systemsScreen(pen, spec, t, g)
             else -> {
                 val s = scale(spec, g.dial) ?: return
-                pen.ray(s.angle(value(g.dial, spec, t)), -r * 0.18, r * 0.86, r * 0.07, white, r * 0.02)
+                pen.ray(s.angle(value(g.dial, spec, t, g.engine)), -r * 0.18, r * 0.86, r * 0.07, white, r * 0.02)
                 pen.lift = 0.007
                 pen.ring(0.0, r * 0.10, bezel, segments = 10)
             }
@@ -912,7 +933,7 @@ internal object Cockpits {
     }
 
     /** A strip of figures that runs past a fixed mark, one line every [step] and a figure every [every] lines. */
-    private fun tape(pen: Pen, g: Gauge, value: Double, step: Double, every: Int) {
+    private fun tape(pen: Pen, g: Gauge, value: Double, step: Double, every: Int, dead: Boolean) {
         val gap = g.h / 8.5
         val first = ceil(value / step - 7.4).toInt()
         for (i in first..first + 14) {
@@ -925,7 +946,7 @@ internal object Cockpits {
         pen.rect(-g.r, -g.h * 0.11, g.r, g.h * 0.11, dark)
         pen.frame(-g.r, -g.h * 0.11, g.r, g.h * 0.11, 0.0011, amber)
         pen.lift = 0.008
-        val now = value.roundToInt().toString()
+        val now = if (dead) "---" else value.roundToInt().toString()
         pen.text(now, g.r * 0.88, 0.0, min(g.h * 0.13, g.r * 1.70 * 6 / (now.length * 5.6)), white, 1)
     }
 
@@ -949,10 +970,10 @@ internal object Cockpits {
         pen.at(g.u, g.v)
         pen.frame(-r * 0.045, -r * 0.045, r * 0.045, r * 0.045, r * 0.016, phosphor)
         val h = r * 0.14
-        pen.text(t.calibratedKt.roundToInt().toString(), -r * 0.88, -r * 0.82, h, phosphor, -1)
+        pen.text(air(t, t.calibratedKt.roundToInt().toString()), -r * 0.88, -r * 0.82, h, phosphor, -1)
         pen.text("%03d".figures(t.headingDeg.roundToInt() % 360), 0.0, -r * 0.82, h, phosphor)
-        pen.text(t.altitudeFt.roundToInt().toString(), r * 0.88, -r * 0.82, h, phosphor, 1)
-        pen.text("M%.2f".figures(t.mach), -r * 0.88, r * 0.82, h * 0.85, phosphor, -1)
+        pen.text(air(t, t.altitudeFt.roundToInt().toString()), r * 0.88, -r * 0.82, h, phosphor, 1)
+        pen.text(air(t, "M%.2f".figures(t.mach)), -r * 0.88, r * 0.82, h * 0.85, phosphor, -1)
         val (turn, away) = home(t)
         pen.text("%.0f".figures(away / 1852), r * 0.88, r * 0.82, h * 0.85, phosphor, 1)
         // A mark along the bottom towards the airfield, at the edge when it is off to the side.
@@ -1034,7 +1055,7 @@ internal object Cockpits {
             pen.at(g.u, g.v)
             row(pen, r, 1.18, "G", "%.1f".figures(t.loadFactor), white)
             row(pen, r, 1.40, "ALPHA", "%.0f".figures(t.alphaDeg), if (t.stallWarning) red else white)
-            row(pen, r, 1.62, "FLAPS", if (t.flapPosition < 0.02) "UP" else "%.0f%%".figures(100 * t.flapPosition), if (t.flapPosition < 0.02) white else green)
+            row(pen, r, 1.62, "FLAPS", if (t.flapPosition < 0.02) "UP" else "%.0f%%".figures(100 * t.flapPosition), if (t.failures.flaps) red else if (t.flapPosition < 0.02) white else green)
             row(pen, r, 1.84, "RADAR", if (t.heightAboveGroundM < 1524) "%.0f".figures(t.heightAboveGroundM / 0.3048) else "----", white)
         }
         attitude(pen, t, square, r * 0.98, g)
@@ -1046,11 +1067,11 @@ internal object Cockpits {
         pen.rect(-r * 0.98, r * 0.76, r * 0.98, r * 0.98, back)
         pen.lift = 0.0100
         val h = r * 0.17
-        pen.text(t.calibratedKt.roundToInt().toString(), -r * 0.56, 0.0, h, white, 1)
-        pen.text(t.altitudeFt.roundToInt().toString(), r * 0.95, 0.0, if (t.altitudeFt > 99999) h * 0.8 else h, white, 1)
+        pen.text(air(t, t.calibratedKt.roundToInt().toString()), -r * 0.56, 0.0, h, white, 1)
+        pen.text(air(t, t.altitudeFt.roundToInt().toString()), r * 0.95, 0.0, if (t.altitudeFt > 99999) h * 0.8 else h, white, 1)
         pen.text("%03d".figures(t.headingDeg.roundToInt() % 360), 0.0, -r * 0.86, h, white)
-        pen.text("M%.2f".figures(t.mach), -r * 0.92, r * 0.87, h * 0.85, green, -1)
-        pen.text("%+d".figures((t.verticalSpeedFpm / 100).roundToInt() * 100), r * 0.92, r * 0.87, h * 0.85, green, 1)
+        pen.text(air(t, "M%.2f".figures(t.mach)), -r * 0.92, r * 0.87, h * 0.85, green, -1)
+        pen.text(air(t, "%+d".figures((t.verticalSpeedFpm / 100).roundToInt() * 100)), r * 0.92, r * 0.87, h * 0.85, green, 1)
     }
 
     private fun mapScreen(pen: Pen, t: Telemetry, whole: Gauge) {
@@ -1058,7 +1079,7 @@ internal object Cockpits {
         val r = g.r
         if (g !== whole) {
             pen.at(g.u, g.v)
-            row(pen, r, 1.18, "TAS", "%.0f".figures(t.trueKt), white)
+            row(pen, r, 1.18, "TAS", air(t, "%.0f".figures(t.trueKt)), white)
             row(pen, r, 1.40, "TRACK", "%03d".figures(Math.toDegrees(atan2(t.velocity.y, t.velocity.x)).roundToInt().mod(360)), white)
             row(pen, r, 1.62, "FUEL", "%.0f".figures(t.fuelKg), if (t.fuelKg < 0.15 * t.fuelCapacityKg) amber else white)
             row(pen, r, 1.84, "MINUTES", if (t.enduranceS < 59940) "%.0f".figures(t.enduranceS / 60) else "----", white)
@@ -1102,35 +1123,37 @@ internal object Cockpits {
     private fun engineScreen(pen: Pen, spec: AircraftSpec, t: Telemetry, g: Gauge) {
         val r = g.r
         val h = r * 0.15
-        val power = thrust(spec, t)
+        val all = thrust(spec, t)
         pen.text("THRUST", 0.0, -r * 0.86, h * 0.8, faint)
         val n = spec.engineCount
         val room = r * 1.7 / n
         for (i in 0 until n) {
+            val power = value(Dial.THRUST, spec, t, i)
+            val out = i in t.failures.engines
             pen.at(g.u + (i + 0.5 - n / 2.0) * room, g.v - r * 0.36)
             val rad = min(room * 0.40, r * 0.36)
-            pen.ring(rad * 0.86, rad, faint, -2.2, 2.2)
+            pen.ring(rad * 0.86, rad, if (out) red else faint, -2.2, 2.2)
             pen.ring(rad * 0.62, rad * 0.84, if (t.afterburner > 0.05) amber else green, -2.2, -2.2 + 4.4 * min(power / 100, 1.0))
-            pen.text(power.roundToInt().toString(), 0.0, rad * 0.62, max(rad * 0.42, h * 0.7), white)
+            pen.text(if (out) "OUT" else power.roundToInt().toString(), 0.0, rad * 0.62, max(rad * 0.42, h * 0.7), if (out) red else white)
         }
         pen.at(g.u, g.v)
         row(pen, r, 0.24, "FUEL", "%.0f".figures(t.fuelKg), if (t.fuelKg < 0.15 * t.fuelCapacityKg) amber else white)
         pen.frame(-r * 0.90, r * 0.38, r * 0.90, r * 0.50, r * 0.012, faint)
         pen.rect(-r * 0.88, r * 0.40, -r * 0.88 + r * 1.76 * (t.fuelKg / t.fuelCapacityKg).coerceIn(0.0, 1.0), r * 0.48, green)
         row(pen, r, 0.68, "BURNER", if (t.afterburner > 0.05) "ON" else "OFF", if (t.afterburner > 0.05) amber else white)
-        row(pen, r, 0.88, "MACH", "%.2f".figures(t.mach), white)
+        row(pen, r, 0.88, "MACH", air(t, "%.2f".figures(t.mach)), white)
     }
 
     private fun systemsScreen(pen: Pen, spec: AircraftSpec, t: Telemetry, g: Gauge) {
         val r = g.r
-        val gear = when { t.gearPosition >= 1.0 -> "DOWN"; t.gearPosition <= 0.0 -> "UP"; else -> "MOVING" }
-        row(pen, r, -0.84, "GEAR", gear, if (t.gearPosition >= 1.0) green else if (t.gearPosition <= 0.0) white else amber)
-        row(pen, r, -0.60, "FLAPS", if (t.flapPosition < 0.02) "UP" else "%.0f%%".figures(100 * t.flapPosition), if (t.flapPosition < 0.02) white else green)
+        val gear = when { t.failures.gear -> "STUCK"; t.gearPosition >= 1.0 -> "DOWN"; t.gearPosition <= 0.0 -> "UP"; else -> "MOVING" }
+        row(pen, r, -0.84, "GEAR", gear, if (t.failures.gear) red else if (t.gearPosition >= 1.0) green else if (t.gearPosition <= 0.0) white else amber)
+        row(pen, r, -0.60, "FLAPS", if (t.flapPosition < 0.02) "UP" else "%.0f%%".figures(100 * t.flapPosition), if (t.failures.flaps) red else if (t.flapPosition < 0.02) white else green)
         row(pen, r, -0.36, "BRAKE", if (t.brakes) "ON" else "OFF", if (t.brakes) amber else white)
         row(pen, r, -0.12, "AIRBRK", if (t.speedBrakePosition > 0.02) "OUT" else "IN", if (t.speedBrakePosition > 0.02) amber else white)
         row(pen, r, 0.16, "G", "%.1f".figures(t.loadFactor), if (t.loadFactor > spec.maxLoadFactor) red else white)
         row(pen, r, 0.40, "ALPHA", "%.0f".figures(t.alphaDeg), if (t.stallWarning) red else white)
-        row(pen, r, 0.64, "CLIMB", "%+d".figures((t.verticalSpeedFpm / 100).roundToInt() * 100), white)
+        row(pen, r, 0.64, "CLIMB", air(t, "%+d".figures((t.verticalSpeedFpm / 100).roundToInt() * 100)), white)
         row(pen, r, 0.88, "RADAR", if (t.heightAboveGroundM < 1524) "%.0f".figures(t.heightAboveGroundM / 0.3048) else "----", white)
     }
 

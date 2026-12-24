@@ -342,6 +342,8 @@ class SceneRenderer : GLSurfaceView.Renderer {
                     restarted()
                 }
                 Command.ToggleGear -> FlightSession.sim.toggleGear()
+                is Command.Fail -> FlightSession.sim.fail(c.kind)
+                is Command.Mend -> FlightSession.sim.mend(c.kind)
                 Command.Drop -> {
                     FlightSession.sim.drop()
                     FlightSession.sim.dropRocket()?.let {
@@ -359,7 +361,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
         if (!FlightSession.paused) sim.advance(dt)
         val world = FlightSession.world
         val mode = FlightSession.settings.traffic
-        world.step(sim, mode)
+        world.step(sim, mode, FlightSession.settings.surpriseFailure)
         val t = sim.telemetry()
         FlightSession.telemetry = t
         val challenge = world.challenge?.state()
@@ -953,6 +955,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
         }
         ribbons(trails.build(eye, t.timeS, trailData), VAPOUR)
         if (mate != null) ribbons(companionTrails.build(eye, t.timeS, trailData), VAPOUR)
+        ribbons(trails.buildSmoke(eye, t.timeS, trailData), SMOKE)
         if (challenge != null) {
             ribbons(foeTrails.build(eye, t.timeS, trailData), VAPOUR)
             ribbons(foeTrails.buildSmoke(eye, t.timeS, trailData), SMOKE)
@@ -970,14 +973,15 @@ class SceneRenderer : GLSurfaceView.Renderer {
             GLES30.glUseProgram(litProgram)
             GLES30.glUniform1i(loc(litProgram, "uUnlit"), 1)
             GLES30.glUniform1f(loc(litProgram, "uAlpha"), c.t.afterburner.toFloat())
-            drawParts(litProgram, c) { it == PartKind.NOZZLE_GLOW }
+            // One part for all the nozzles, so it is left out with an engine out: the flames cover it anyway.
+            if (c.t.engines.isEmpty()) drawParts(litProgram, c) { it == PartKind.NOZZLE_GLOW }
             GLES30.glUniform1f(loc(litProgram, "uAlpha"), (0.35 + 0.65 * c.t.afterburner).toFloat())
             val flicker = 1.0 + 0.06 * sin(t.timeS * 47.0)
             // A rocket's plume balloons out as the air thins.
             val spread = if (c.spec.engineKind == EngineKind.ROCKET) 1.0 + 3.0 * smoothstep(15000.0, 60000.0, altitude) else 1.0
             val length = ((2.0 + 5.0 * c.t.afterburner) * flicker * burning * c.shape.flameLength * (0.6 + 0.4 * spread)).toFloat()
             val width = (c.shape.flameWidth * spread * burning).toFloat()
-            if (!inCockpit || c !== own) for (n in c.spec.nozzles) {
+            if (!inCockpit || c !== own) for (n in c.spec.nozzles) if (c.spec.running(n, c.t.engines) > 0.5) {
                 worldModel(c.rel + c.t.attitude.rotate(n), c.t.attitude, length, width)
                 setMatrices(litProgram)
                 flameMesh.draw()

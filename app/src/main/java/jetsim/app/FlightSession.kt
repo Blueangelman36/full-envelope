@@ -3,6 +3,7 @@ package jetsim.app
 import jetsim.physics.Aircraft
 import jetsim.physics.ChallengeKind
 import jetsim.physics.ChallengeState
+import jetsim.physics.FailureKind
 import jetsim.physics.FlightSim
 import jetsim.physics.PilotInput
 import jetsim.physics.StartPoint
@@ -33,6 +34,9 @@ sealed interface Command {
     /** Fly another aircraft (by [AircraftSpec.id]), from [start] or its first start point. */
     data class SelectAircraft(val id: String, val start: StartPoint? = null) : Command
     data object ToggleGear : Command
+    /** Breaks something, or puts it right (null: everything). */
+    data class Fail(val kind: FailureKind) : Command
+    data class Mend(val kind: FailureKind? = null) : Command
     /** Lets the rocket plane go from under the bomber's wing; whoever was flying is then in the rocket plane. */
     data object Drop : Command
     /** Begins a challenge, in the fighter. [Reset] and [SelectAircraft] end it. */

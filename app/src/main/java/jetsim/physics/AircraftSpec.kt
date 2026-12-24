@@ -1,5 +1,8 @@
 package jetsim.physics
 
+import kotlin.math.abs
+import kotlin.math.max
+
 /** A wheel (or a skid): where it touches (body frame, metres, with the leg extended) and its strut. */
 data class GearLeg(
     val position: Vec3,
@@ -191,6 +194,23 @@ data class AircraftSpec(
 
     val hasFlaps get() = flapCl > 0.0
     val hasSpeedBrake get() = brakeDragCd > 0.0
+    /**
+     * Where each engine pushes, from the left wing to the right. The heavy bomber has two in each
+     * pod, with one nozzle here for the pair.
+     */
+    val engineAt: List<Vec3> by lazy {
+        val pods = nozzles.sortedBy { it.y }
+        if (pods.size == engineCount) pods else pods.flatMap { listOf(it - Vec3.Y * POD_HALF_M, it + Vec3.Y * POD_HALF_M) }
+    }
+
+    /** How hard the engine behind [nozzle] runs, 0 to 1, when each runs as [engines] say (left to right; empty: all well). */
+    fun running(nozzle: Vec3, engines: List<Double>): Double {
+        if (engines.isEmpty()) return 1.0
+        var most = 0.0
+        for ((i, at) in engineAt.withIndex()) if (abs(at.y - nozzle.y) <= POD_HALF_M + 0.01) most = max(most, engines[i])
+        return most
+    }
+
     val hasAfterburner get() = engineKind == EngineKind.JET && thrustWetN > thrustDryN
     val canTakeOff get() = StartPoint.RUNWAY in starts
 
@@ -233,6 +253,9 @@ private val JET_STARTS = listOf(StartPoint.RUNWAY, StartPoint.AIR_LOW, StartPoin
  * Wheels: how far down they hang with no weight on them; standing, the struts give 0.12 to
  * 0.26 m, which puts the aircraft at its real height.
  */
+/** Half the way between the two engines of a pod, metres. */
+private const val POD_HALF_M = 0.7
+
 object Aircraft {
     /**
      * A twin-engine stealth air-superiority fighter. Sized like the F-22 class (13.6 m span,

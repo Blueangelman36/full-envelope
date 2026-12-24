@@ -46,6 +46,8 @@ data class Settings(
     val checkForUpdates: Boolean = true,
     /** Other aircraft in the sky, and where. */
     val traffic: TrafficMode = TrafficMode.OFF,
+    /** One thing goes wrong on every flight, and which isn't said beforehand ([jetsim.physics.Surprise]). */
+    val surpriseFailure: Boolean = false,
     /** The aircraft flown last ([jetsim.physics.AircraftSpec.id]); an unknown id means the fighter. */
     val aircraft: String = "asf",
 ) {
@@ -70,6 +72,7 @@ data class Settings(
             .putBoolean("outsideSymbols", outsideSymbols)
             .putBoolean("checkForUpdates", checkForUpdates)
             .putString("traffic", traffic.name)
+            .putBoolean("surpriseFailure", surpriseFailure)
             .putString("aircraft", aircraft)
             .apply()
     }
@@ -107,6 +110,7 @@ data class Settings(
                 outsideSymbols = prefs.getBoolean("outsideSymbols", d.outsideSymbols),
                 checkForUpdates = prefs.getBoolean("checkForUpdates", d.checkForUpdates),
                 traffic = enumOr(prefs.getString("traffic", null), d.traffic),
+                surpriseFailure = prefs.getBoolean("surpriseFailure", d.surpriseFailure),
                 aircraft = prefs.getString("aircraft", null) ?: d.aircraft,
             )
         }
