@@ -95,10 +95,25 @@ only pass/fail.
   plain face-on fade makes the plume vanish from straight behind, where the chase camera is.
 - **Uniform locations are cached** (`SceneRenderer.loc`) and the cache is cleared in
   `onSurfaceCreated`: a new GL context has new programs, and Android may reuse their numbers.
-- **HUD space is planned**: warnings go in the one row under the heading, readouts at the
-  sides, and from outside views the ladder stops at the boresight, so the aircraft stays
-  clear. Buttons are drawn smaller than they respond (the insets in `HudView.down`); keep both when
+- **Since 2026-12-23 the owner wants it to look like a simulator, not a game**: figures belong on
+  instruments or in the one strip, colours stay muted, and green is for the head-up display only.
+- **HUD space is planned**: figures go in the strip along the top (`HudView.drawStrip`), warnings in
+  the one row under it, and nothing crosses the aircraft unless **Flight symbols outside** is on.
+  The strip is left out only while the head-up display can be read (`GlassSight.readable`). Buttons are drawn smaller than they respond (the insets in `HudView.down`); keep both when
   moving them. A control an aircraft lacks isn't drawn, and touches there move the camera.
+- **The flight symbols come from the camera that drew the frame** (`GlassSight`, made in
+  `SceneRenderer.draw`): they are directions in the world, not offsets on the screen, so the horizon
+  line lies on the horizon at any zoom. In the cockpit they are cut off at the glass, whose
+  corners are `Cockpits.GLASS_*`: the frame in the 3D model uses the same numbers.
+- **Cockpits** (`Cockpit.kt`): `build` is the still part, `live` everything that moves, drawn
+  afresh 30 times a second with a `Pen` into one array of `LIVE_FLOATS`. `CockpitTest` prints what
+  each aircraft needs. `Pen` leaves a letter it has no shape for
+  blank, so format figures with `figures()`, never `format()`: many phones write 0,69. Layers on a panel are
+  millimetres apart (`lift`): two at the same lift flicker.
+- **The cockpit's depth is drawn before the ground**, with no colour, pushed back by a polygon
+  offset. It looks redundant; without it a cockpit frame takes 6 to 10 ms longer on a laptop.
+- **`film()` is the last step of every shader that draws the world**, before `dither()`. A new
+  shader without it will look too bright and too colourful beside the rest.
 - **HUD labels scale from `baseText`, never from the paint's current size.** label() sets
   the paint's size, so scaling from it shrank the text to nothing within a second (0.1.6).
 - **Tilt is measured against the calibration taken at each flight start**, not against
@@ -148,7 +163,7 @@ only pass/fail.
   after changing a model (`gh run download <id> -n model-previews`).
 - **Moving `cockpit`, `nozzles` or `wingtip` in `AircraftSpec` moves the eye, the flames and
   the trails**, so change them with the model. Gear contact points also change how it lands.
-- **Models are built from `ModelKit`** (hull sections, wings, intakes, gear, cockpit):
+- **Models are built from `ModelKit`** (hull sections, wings, intakes, gear):
   `ModelFighter`, `ModelBombers`, `ModelHighSpeed`, `ModelMach3Bomber`. Gear bays are painted by `gearBay`, a gear
   part, so they only show with the gear down; doors sit 5 cm inside the skin when shut, or
   slivers show outside the hull.

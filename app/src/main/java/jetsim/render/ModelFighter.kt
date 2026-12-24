@@ -153,7 +153,7 @@ internal object ModelFighter {
         }, Vec3(0.5, 0.0, hull.at(0.5)[1] - 0.03), Vec3.Y)
         parts += Part(PartKind.CANOPY, canopy())
         parts += pilot(spec.cockpit)
-        parts += ModelKit.cockpit(spec.cockpit, 0.42, frame = false)
+        parts += Cockpits.build(spec, spec.cockpit)
         gear(spec, parts)
 
         parts += Part(PartKind.STROBES, mesh {
@@ -166,7 +166,21 @@ internal object ModelFighter {
                 quad(c + Vec3(0.0, -0.36, -0.20), c + Vec3(0.0, 0.36, -0.20), c + Vec3(0.0, 0.36, 0.20), c + Vec3(0.0, -0.36, 0.20), floatArrayOf(1.0f, 0.62f, 0.28f, k))
             }
         })
-        return ModelKit.shaded(Markings.paint(parts, Markings.fighter()), spec.nozzles.map { it to 0.55 })
+        return ModelKit.shaded(Markings.paint(parts, Markings.fighter()), spec.nozzles.map { it to 0.55 }).flatMap { if (it.kind == PartKind.BODY) noseApart(it, spec.cockpit.x - 0.75) else listOf(it) }
+    }
+
+    /**
+     * The body in two: what reaches ahead of [x], round the pilot, is left out in the cockpit view,
+     * where it came up through the floor. Cut after the shading, which has to see it whole.
+     */
+    private fun noseApart(body: Part, x: Double): List<Part> {
+        val (nose, rest) = (0 until body.mesh.size / 30).partition { t -> (0..2).any { body.mesh[t * 30 + it * 10] > x } }
+        fun of(kind: PartKind, triangles: List<Int>): Part {
+            val out = FloatArray(triangles.size * 30)
+            for ((i, t) in triangles.withIndex()) body.mesh.copyInto(out, i * 30, t * 30, t * 30 + 30)
+            return Part(kind, out)
+        }
+        return listOf(of(PartKind.NOSE, nose), of(PartKind.BODY, rest))
     }
 
     /**

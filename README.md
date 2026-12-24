@@ -13,7 +13,7 @@ class.
 model with moving parts: a stealth fighter, a swing-wing bomber, a flying-wing bomber, a
 Mach 3 reconnaissance jet, a Mach 3 bomber with folding wingtips, a heavy bomber and a rocket
 plane that drops from under the heavy bomber's wing and reaches the edge of space. An airfield in farmland, with hills, lakes and a mountain range; tilt or
-touch controls, a HUD, five camera views you can move; two challenges (a mountain course
+touch controls, a cockpit with working instruments for each aircraft, five camera views you can move; two challenges (a mountain course
 and a dogfight); other aircraft in the sky if you want them; a settings page; and the app tells
 you when a new version is out. See [the plan](#plan).
 
@@ -73,23 +73,30 @@ can watch this repository's Releases page and install new versions for you.
   (**FLAPS DN**), about 150 knots,
   aim for the near end of the runway, ease the nose up just before touchdown, throttle to
   idle, **BRAKE**.
-- **Finding the airport**: everything in light blue is the airport marker. The number beside
-  the heading is how far it is; the arrow on the heading tape is which way it lies, and when
-  it is off the tape the arrow sits at the end to turn towards. Once it is in the picture an
-  arrow marked **AIRPORT** points at it, with the runway outlined. To land, get the runway
+- **Finding the airport**: everything in light blue is the airport marker. At the top, the arrow
+  is which way to turn (straight up is dead ahead) and the number is how far it is. Once it is in
+  the picture an arrow marked **AIRPORT** points at it, with the runway outlined. The compasses
+  and map screens in the cockpits point to it too. To land, get the runway
   dead ahead with **N** at the top (its near end is the south one), about 1,000 ft up for
   every 3 miles to go. Turn the marker off in **Settings**.
 - The fly-by-wire system holds the attitude when the phone is centred, limits you to the
   aircraft's g limit (9 g in the fighter), and won't let you pull past the stall.
 - The bottom button on the right, named after the current view, cycles the cameras: chase
   (follows smoothly), locked (bolted to the jet), cockpit, fly-by (watches you pass) and
-  tower. Fly-by and tower show your bank and pitch on a small dial, since the pitch ladder
-  would line up with nothing there.
+  tower.
+- **The figures**: outside, one strip along the top has them all, with your bank and pitch on the
+  small dial in its middle. In the fighter's cockpit they are on the head-up display instead,
+  in green: speed on the left, height on the right, the horizon and pitch lines lying on the real
+  horizon, and a small circle with wings that shows where you are actually going. Put that circle
+  on the near end of the runway to land there. Look away from the glass and the strip comes back.
+  **Settings → Flight symbols outside** shows the same lines over the outside views.
+- **The cockpits**: every needle, screen, lever and gear light works. Drag to look round, pinch to
+  read a gauge. Your head sinks in a hard pull and shakes near the stall.
 - **Move the camera**: drag anywhere that isn't a control to swing the camera round the jet
   (in the cockpit: to look round); pinch to zoom; double-tap to put it back. It stays where
   you leave it, for each view, even after you close the app.
-- **SPD BRK** raises the speed brake on the jet's back. **R** under the altitude is your
-  height above the ground below (radar altimeter), shown under 5,000 ft.
+- **SPD BRK** raises the speed brake on the jet's back. **RADAR** (**R** on
+  the head-up display) is your height above the ground below, shown under 5,000 ft.
 - **Back** opens the menu; back again quits.
 - Prefer thumbs? **MENU → Settings → Controls** switches to a touch stick: drag anywhere on
   the right half of the screen. (The camera then moves from the left half.)
@@ -102,10 +109,10 @@ aircraft. The app remembers the one you flew last. **MENU** lists each one's sta
 | Aircraft | What it is | How it flies |
 |---|---|---|
 | Stealth fighter | Twin-engine air-superiority fighter | Mach 2 with afterburner, supercruises at about Mach 1.6 without; 9 g. The afterburner burns four times the fuel: 8 t lasts 5 to 7 minutes low down. |
-| Swing-wing bomber | Four-engine supersonic bomber whose wings swing from 15° to 67.5° | The wings move by themselves: forward with flaps or gear down, back between about Mach 0.55 and 0.9 (**WING** under the speed). Mach 1.2 at 30,000 ft. Long take-off run. |
+| Swing-wing bomber | Four-engine supersonic bomber whose wings swing from 15° to 67.5° | The wings move by themselves: forward with flaps or gear down, back between about Mach 0.55 and 0.9 (**WING** at the top left). Mach 1.2 at 30,000 ft. Long take-off run. |
 | Flying-wing bomber | Tailless stealth bomber, four buried engines, no afterburner | No flaps. It yaws with split surfaces at the wingtips, which open together as its speed brake. Mach 0.9 at 40,000 ft. Slow to pitch. |
 | Mach 3 reconnaissance jet | Twin-engine jet whose engines become ramjets at speed | Its engines give more and more thrust as it goes faster, up to Mach 3.2: keep the afterburner on and climb to 75,000 ft. No flaps, no speed brake; it lands fast (about 170 knots). Try **High and fast**. |
-| Mach 3 bomber | Six-engine delta, 57.6 m long, with a small wing by the cockpit and wingtips that fold | The wingtips fold down by themselves, 25° near Mach 1 and 65° past Mach 1.5 (**WING** under the speed shows it), and come up for landing. Mach 3.1 at 73,000 ft with full afterburner. It weighs 215 t: lift off at about 195 knots, land at about 185, and start slowing early. No speed brake. |
+| Mach 3 bomber | Six-engine delta, 57.6 m long, with a small wing by the cockpit and wingtips that fold | The wingtips fold down by themselves, 25° near Mach 1 and 65° past Mach 1.5 (**WING** at the top left shows it), and come up for landing. Mach 3.1 at 73,000 ft with full afterburner. It weighs 215 t: lift off at about 195 knots, land at about 185, and start slowing early. No speed brake. |
 | Heavy bomber | Eight-engine long-range subsonic bomber | Bicycle main gear and outrigger wheels under the wings: it takes off and lands nearly level (lift off by about 5°). Mach 0.88. Rolls slowly. It can also start at 45,000 ft with the rocket plane on its wing. |
 | Rocket plane | Rocket research plane dropped from a bomber at 45,000 ft | About 85 seconds of rocket: the throttle's bottom 5% is off, above that it burns (**BURN** shows the seconds left). Climb at 10° for Mach 6, or pull up steeply for 325,000 ft. Above the air, small thrusters steer it (**RCS** shows). Then it glides back steeply and fast, and lands on skids. |
 
@@ -165,6 +172,7 @@ Tap a setting to change it; each is kept between launches.
 | Time of day | midday, evening, dusk, dawn | Where the sun is, and the colour of the light, sky and clouds. |
 | Units | knots and feet, km/h and metres | Speeds and heights on the HUD. Fuel is always kg. |
 | Airport marker | on, off | Shows where the airport is: its distance, which way to turn, and the runway outlined in the picture. Hidden during a challenge. |
+| Flight symbols outside | off, on | Draws the horizon, pitch lines and flight path over the chase and locked views, as on the head-up display. |
 | Frame rate | shown, hidden | Frames per second, top left. Useful when reporting how it runs. |
 | Update check at start | on, off | Whether the app asks GitHub for a newer version when it opens. |
 | Check for updates now | | Asks straight away. |
@@ -206,7 +214,12 @@ Tap a setting to change it; each is kept between launches.
     colour at the horizon. From high up the horizon drops and the sky darkens, to black
     with a thin blue band along the horizon at 70 km. Streaks of ice cloud at 9.5 km. A touch
     of noise, less than one step of colour, keeps the sky from showing bands.
-  - Light (`Daylight.kt`): midday, evening, dusk or dawn, chosen in Settings.
+  - Light (`Daylight.kt`): midday, evening, dusk or dawn, chosen in Settings. Distance turns hills
+    blue before it turns them pale, and a last step gives every colour the range a camera has:
+    less colour, a little more contrast, no hard edge at white.
+  - Cockpits (`Cockpit.kt`): three kinds (one big canopy, a framed canopy, a two-seat flight
+    deck) with a layout for each aircraft: dials on the older ones, screens on the newer. The instruments
+    are drawn as shapes, 30 times a second.
   - The aircraft: each shaped after photos and three-view drawings of the real one, 6,800
     to 19,500 triangles; intakes with depth, framed windows, uneven panel lines, streaks and
     soot; shaded by its own shape, worked out once when it loads; reflections of the sky.
@@ -226,9 +239,9 @@ Tap a setting to change it; each is kept between launches.
   - CI compiles every shader before building, since a shader error would only show on the
     phone.
 - **Phone** (`jetsim/app`): the gravity sensor for tilt, a HUD and controls drawn on top,
-  a settings page. The HUD is laid out for a small screen: readouts and buttons sit at the
-  sides, warnings in one row under the heading, and nothing but the horizon line and the
-  boresight crosses the aircraft. Buttons answer to touches a little outside their outline.
+  a settings page. It is laid out for a small screen: figures in one strip along the top,
+  buttons at the sides, warnings in one row under the strip, and nothing across the aircraft
+  unless you ask for it. Buttons answer to touches a little outside their outline.
 - **Updates** (`jetsim/app/UpdateCheck.kt`): when the app opens it reads this repository's
   public Releases list from GitHub (no account or token involved), picks the highest
   `build-<number>` that has its APK attached, and offers it if that number is higher than
@@ -244,7 +257,7 @@ Tap a setting to change it; each is kept between launches.
 | 0 | Atmosphere, flight model, one jet, flat world, tilt control, HUD | **done**: flown on the owner's phone, runway to Mach 1.5 at 44,000 ft |
 | 1 | In-app update check, settings, README polish | **done**: seen on the owner's phone |
 | 2 | Seven aircraft: stealth fighter, swing-wing bomber, flying-wing bomber, Mach 3 reconnaissance jet, Mach 3 bomber, heavy bomber, air-launched rocket plane | **built**: all pass the flight tests; flown on the owner's phone (0.1.32; the Mach 3 bomber and the wing drop in 0.1.34) |
-| 3 | Cockpit instruments, more camera views | |
+| 3 | Cockpit instruments, more camera views | cockpit instruments **built** (2026-12-23), not yet flown on a phone |
 | 4 | More airports, wind, turbulence, weather, failures (terrain, clouds and time of day came early) | |
 
 ## What the tests check
@@ -284,7 +297,10 @@ airport (never nearer than 280 m to the runway's line, never under 130 m) and 8 
 you in five kinds of flight. `ChallengeTest` flies both challenges in the real flight model with a
 scripted pilot: the mountain run without missing a ring (160 s at 190 m/s, 141 s at 225 m/s), and
 the dogfight to a win (about 5 minutes); flying straight on in the dogfight gets you shot down.
-`SkySightTest` checks the marks on the HUD, the rings and the shots. The 3D models are checked too:
+`SkySightTest` checks the marks on the HUD, the rings and the shots. `CockpitTest` checks that every
+instrument is drawn whatever the flight (upside down, off the end of its scale), that none
+overlaps another or leaves its panel, that no part of the hull comes into the cockpit, and that the
+head-up display's horizon lies on the real one. The 3D models are checked too:
 the wheels of every model reach exactly where its flight model puts them, and nothing else
 hangs lower; the points that scrape or crash follow the model's outline to 0.45 m; the front
 wheels carry the right share of the weight, and the tail clears the runway at the take-off
@@ -300,6 +316,15 @@ everything moved, and from the cockpit; CI keeps the pictures with each run as
 
 ## What is not verified
 
+- **The cockpits, the new flight display and the new colours of 2026-12-23 have not been on a
+  phone.** They were checked by the tests and in pictures of the game's own renderer and HUD on a
+  PC. On that laptop a cockpit frame takes 16 to 17 ms, against 19 to 22 before (the ground behind
+  the cockpit is no longer worked out), and the outside views take 1 to 2 ms longer than before (about
+  22 ms). The app grew by 20 KB. Not tried: whether the gauges are big enough to read on a phone
+  without pinching, whether dusk is too dark, and whether the moving head is pleasant. The
+  cockpits are laid out after the class, not copied from one aircraft's: which gauge sits where is
+  a likely choice, the fuel and thrust gauges read in tenths of full, and the switches do nothing.
+  Only the fighter has a head-up display here.
 - **The challenges and other aircraft of 2026-12-23 have not been on a phone.** They were
   checked by the tests and in pictures of the game's own renderer and HUD on a PC. How hard they
   are for a person tilting a phone is a guess: the pilot that flew them is a script. Also not

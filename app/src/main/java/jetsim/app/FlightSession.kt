@@ -9,6 +9,7 @@ import jetsim.physics.StartPoint
 import jetsim.physics.Telemetry
 import jetsim.physics.World
 import jetsim.render.AirportSight
+import jetsim.render.GlassSight
 import jetsim.render.SkySight
 import java.util.concurrent.ConcurrentLinkedQueue
 
@@ -74,6 +75,9 @@ object FlightSession {
 
     /** Where the other aircraft and the next ring are in the picture; null when there are none. */
     @Volatile var sky: SkySight? = null
+
+    /** What the pitch ladder and the rest of the flight symbols are drawn from. */
+    @Volatile var glass: GlassSight? = null
 
     /** Frames drawn per second, measured by the GL thread over the last half second. */
     @Volatile var frameRate = 0.0

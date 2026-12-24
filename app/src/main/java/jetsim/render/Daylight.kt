@@ -37,14 +37,14 @@ enum class TimeOfDay(val label: String, val light: Daylight) {
     /** Sun high in the south-west, so a jet taking off north is lit from behind. */
     MIDDAY("midday", Daylight(
         sun = c(-0.42, 0.72, 0.55), sunColour = c(1.05, 0.97, 0.86), skyLight = c(0.96, 1.00, 1.08),
-        zenith = c(0.20, 0.40, 0.78), horizon = c(0.70, 0.79, 0.90), horizonSun = c(0.77, 0.82, 0.88),
-        glow = c(0.42, 0.33, 0.18), haze = 4.2e-5f, high = 1f)),
+        zenith = c(0.15, 0.32, 0.66), horizon = c(0.68, 0.77, 0.87), horizonSun = c(0.76, 0.81, 0.86),
+        glow = c(0.42, 0.33, 0.18), haze = 5.6e-5f, high = 1f)),
     EVENING("evening", Daylight(
         sun = c(-0.88, 0.20, 0.40), sunColour = c(1.45, 0.94, 0.55), skyLight = c(1.06, 1.02, 1.12),
         zenith = c(0.17, 0.32, 0.62), horizon = c(0.62, 0.64, 0.73), horizonSun = c(0.96, 0.74, 0.52),
         glow = c(0.52, 0.30, 0.11), haze = 5.5e-5f, high = 0.9f)),
     DUSK("dusk", Daylight(
-        sun = c(-0.92, 0.045, 0.36), sunColour = c(1.00, 0.46, 0.25), skyLight = c(0.80, 0.76, 0.96),
+        sun = c(-0.92, 0.045, 0.36), sunColour = c(1.00, 0.46, 0.25), skyLight = c(0.92, 0.88, 1.08),
         zenith = c(0.10, 0.18, 0.40), horizon = c(0.40, 0.42, 0.56), horizonSun = c(0.88, 0.55, 0.38),
         glow = c(0.26, 0.13, 0.06), haze = 5.5e-5f, high = 0.7f)),
     DAWN("dawn", Daylight(

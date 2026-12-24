@@ -192,7 +192,7 @@ internal object ModelMach3Bomber {
             }
             parts += ModelKit.door(PartKind.MAIN_DOOR, Vec3(p.x + 0.95, p.y + s * 0.45, z), Vec3(p.x - 0.95, p.y + s * 0.45, z), Vec3(0.0, -s * 1.3, 0.0), s, skin)
         }
-        parts += ModelKit.cockpit(eye, 0.55)
+        parts += Cockpits.build(spec, eye)
         parts += ModelKit.strobes(Vec3(-3.0, 0.0, 2.12), Vec3(0.0, 0.0, -2.18))
         return ModelKit.shaded(Markings.paint(parts, Markings.mach3Bomber()), spec.nozzles.map { it to 0.6 })
     }

@@ -56,6 +56,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
         const val FOV_Y_DEG = 50f
         private const val PATTERN_PERIOD = 48000.0   // multiple of every ground pattern size
         private const val TRAIL_FLOATS = 120000
+        private const val PANEL_HZ = 30
         private const val EARTH_RADIUS = 6371000.0
 
         // Terrain grids: each a square of 2N cells a side, spacing doubling from level to level.
@@ -121,6 +122,13 @@ class SceneRenderer : GLSurfaceView.Renderer {
     private var sceneryRadius = 0.0
     private lateinit var cloudMesh: Gl.IndexedMesh
     private lateinit var trailMesh: Gl.DynamicMesh
+    /** The hands, screens and controls in the cockpit, drawn afresh [PANEL_HZ] times a second. */
+    private lateinit var panelMesh: Gl.DynamicMesh
+    private val pen = Pen(FloatArray(Cockpits.LIVE_FLOATS))
+    private var panelAt = 0L
+    private var panelFor = ""
+    /** How far the pilot's head has moved from where it rests, metres in the aircraft's own axes. */
+    private var head = Vec3.ZERO
     /** Each aircraft's model and its GL meshes, made the first time it is drawn. */
     private val models = HashMap<String, Pair<AircraftModel, List<Pair<Part, Gl.Mesh>>>>()
     /** An aircraft to draw this frame: its shape, where its parts are, and where it is from the camera. */
@@ -203,6 +211,8 @@ class SceneRenderer : GLSurfaceView.Renderer {
         treeMap = Gl.repeatingMap(Meshes.treetops(), Meshes.TREES_N, rgba = true)
         cloudMap = Gl.repeatingMap(cloudShade, Meshes.CLOUD_MAP_N)
         trailMesh = Gl.DynamicMesh(TRAIL_FLOATS, intArrayOf(3, 2))
+        panelMesh = Gl.DynamicMesh(Cockpits.LIVE_FLOATS, intArrayOf(3, 3, 4))
+        panelFor = ""
         models.clear()   // a new GL context: the old meshes are gone
         locations.clear()
         modelOf(FlightSession.sim.spec)
@@ -387,10 +397,12 @@ class SceneRenderer : GLSurfaceView.Renderer {
             }
             CameraView.COCKPIT -> {
                 val yaw = Math.toRadians(adj.yawDeg)
-                val pitch = Math.toRadians(adj.pitchDeg)
+                val pitch = Math.toRadians(adj.pitchDeg - Cockpits.LOOK_DOWN_DEG)
+                moveHead(t, spec, dt)
                 val dir = Vec3(cos(pitch) * cos(yaw), cos(pitch) * sin(yaw), -sin(pitch))
                 val up = Vec3(sin(pitch) * cos(yaw), sin(pitch) * sin(yaw), -cos(pitch))
-                Camera(t.position + t.attitude.rotate(spec.cockpit), t.attitude.rotate(dir), t.attitude.rotate(up), FOV_Y_DEG, 0.15f)
+                val fov = (Cockpits.FOV_DEG * adj.zoom.toFloat()).coerceIn(25f, 75f)
+                Camera(t.position + t.attitude.rotate(spec.cockpit + head), t.attitude.rotate(dir), t.attitude.rotate(up), fov, 0.15f)
             }
             CameraView.FLYBY -> {
                 val speed = t.velocity.length()
@@ -415,6 +427,22 @@ class SceneRenderer : GLSurfaceView.Renderer {
                 Camera(eye, if (toPlane.length() > 1) toPlane.normalized() else Vec3.X, Vec3(0.0, 0.0, -1.0), (zoomFor(toPlane.length(), 300.0) * adj.zoom.toFloat()).coerceIn(1f, 70f), nearFor(toPlane.length()))
             }
         }
+    }
+
+    /**
+     * The pilot's head sinks under g and leans out of a sideslip, on a soft neck; near the stall, on
+     * the ground at speed and with the speed brake out, everything shakes. A few millimetres, so
+     * the panel stays readable, but without it the cockpit looks nailed to the camera.
+     */
+    private fun moveHead(t: Telemetry, spec: AircraftSpec, dt: Double) {
+        if (t.crashed) return
+        val rest = Vec3(0.0, (t.betaDeg * 0.002).coerceIn(-0.015, 0.015), ((t.loadFactor - 1) * 0.006).coerceIn(-0.015, 0.035))
+        head += (rest - head) * (1 - exp(-dt / 0.18))
+        if (FlightSession.paused) return
+        val rough = (if (t.stallWarning) 0.5 else 0.0) + t.stall.coerceIn(0.0, 1.0) +
+            (if (t.onGround) (t.groundKt / 160).coerceIn(0.0, 0.8) else 0.0) + 0.35 * t.speedBrakePosition * (t.equivalentKt / 400).coerceIn(0.0, 1.0)
+        val big = 0.0011 * rough.coerceAtMost(1.6)
+        head += Vec3(0.0, sin(t.timeS * 71.0) * sin(t.timeS * 13.0) * 0.6, sin(t.timeS * 93.0) * cos(t.timeS * 17.0)) * big
     }
 
     /** Narrows a fixed camera's view as the aircraft gets further away, like a zoom lens. */
@@ -488,7 +516,9 @@ class SceneRenderer : GLSurfaceView.Renderer {
         FlightSession.airport = if (!FlightSession.settings.showAirport) null
         else AirportSight.from(t.position, eye, cam.forward, cam.up, cam.fovDeg.toDouble(), width.toDouble() / height)
 
-        FlightSession.sky = SkySight.from(t.position, t.attitude.rotate(Vec3.X), others, challenge, Picture(eye, cam.forward, cam.up, cam.fovDeg.toDouble(), width.toDouble() / height))
+        val picture = Picture(eye, cam.forward, cam.up, cam.fovDeg.toDouble(), width.toDouble() / height)
+        FlightSession.sky = SkySight.from(t.position, t.attitude.rotate(Vec3.X), others, challenge, picture)
+        FlightSession.glass = GlassSight.from(picture, t, spec, cam.fovDeg.toDouble(), cameraView == CameraView.COCKPIT, head)
 
         // Out to the horizon, which is over 1,000 km away from a rocket plane's peak.
         val reach = max(MIN_REACH, 1.15 * sqrt(2 * EARTH_RADIUS * max(altitude, 0.0)))
@@ -518,10 +548,21 @@ class SceneRenderer : GLSurfaceView.Renderer {
         GLES30.glDepthMask(true)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT or GLES30.GL_STENCIL_BUFFER_BIT)
 
-        // 1. Terrain.
+        // 1. Terrain. In the cockpit, first the cockpit's depth alone, a hair further off than it is
+        // drawn later: it hides nearly half the ground, which then costs nothing.
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glDepthFunc(GLES30.GL_LEQUAL)
         GLES30.glDepthMask(true)
+        if (inCockpit) {
+            GLES30.glColorMask(false, false, false, false)
+            GLES30.glEnable(GLES30.GL_POLYGON_OFFSET_FILL)
+            GLES30.glPolygonOffset(2f, 4f)
+            GLES30.glUseProgram(depthProgram)
+            GLES30.glUniformMatrix4fv(loc(depthProgram, "uLight"), 1, false, viewProj, 0)
+            drawParts(depthProgram, own) { it == PartKind.COCKPIT }
+            GLES30.glDisable(GLES30.GL_POLYGON_OFFSET_FILL)
+            GLES30.glColorMask(true, true, true, true)
+        }
         drawTerrain(eye, altitude - groundUnderEye, reach)
 
         // 2. Airfield, pulled just in front of the (flat, sea-level) ground it lies on.
@@ -643,6 +684,19 @@ class SceneRenderer : GLSurfaceView.Renderer {
             }
         }
         GLES30.glUniform1i(loc(litProgram, "uDetail"), 0)
+        if (inCockpit) {
+            GLES30.glUniform1f(loc(litProgram, "uShadowTexel"), shadowTexel)
+            val now = System.nanoTime()
+            if (now - panelAt > 1_000_000_000L / PANEL_HZ || panelFor != spec.id) {
+                panelAt = now
+                panelFor = spec.id
+                Cockpits.live(spec, t, spec.cockpit, pen) { visible(t.attitude.rotate(it), 0.14, cam) }
+                panelMesh.update(pen.floats, pen.size)
+            }
+            worldModel(rel, t.attitude)
+            setMatrices(litProgram)
+            panelMesh.draw()
+        }
         GLES30.glUniform1f(loc(litProgram, "uShadowTexel"), 0f)
 
         // 5. Sky, at infinity, behind all of that: no time spent on sky that would be drawn over.

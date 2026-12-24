@@ -28,9 +28,10 @@ import jetsim.physics.PilotInput
 import jetsim.physics.StartPoint
 import jetsim.physics.Telemetry
 import jetsim.render.AirportSight
+import jetsim.render.GlassSight
 import jetsim.render.Mark
-import jetsim.render.SceneRenderer
 import jetsim.render.SkySight
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.atan2
@@ -42,6 +43,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.math.tan
 
 /** What the HUD's menu needs from the activity. */
 interface HudHost {
@@ -119,9 +121,6 @@ class HudView(
     private var insetLeft = 0f
     private var insetRight = 0f
     private val throttleRect = RectF()
-    /** Centres of the speed and altitude readouts: out by the controls, clear of the aircraft. */
-    private var speedX = 0f
-    private var altitudeX = 0f
     private val buttons = mutableListOf<Button>()
     private val menuItems = mutableListOf<MenuItem>()
     private var unit = 10f
@@ -132,7 +131,10 @@ class HudView(
      */
     private var baseText = 10f
 
-    private val hudColor = Color.rgb(108, 255, 138)
+    /** Everything on the screen is a quiet white; only the head-up display's glass glows green. */
+    private val hudColor = Color.rgb(226, 232, 236)
+    private val captionColor = Color.rgb(150, 162, 170)
+    private val glassColor = Color.rgb(92, 246, 132)
     private val warnColor = Color.rgb(255, 70, 60)
     private val amberColor = Color.rgb(255, 192, 64)
     /** The airport marker's own colour, so it is never taken for a flight instrument. */
@@ -201,10 +203,6 @@ class HudView(
             y += bh + gap
         }
         buttons += Button(Action.MENU, RectF(right - bw, margin, right, margin + bh))
-
-        // Level with each other either side of the centre, unless a narrow screen has no room.
-        speedX = (w * 0.175f).coerceAtLeast(throttleRect.right + unit * 0.7f + SPEED_BOX * unit / 2)
-        altitudeX = (w * 0.825f).coerceAtMost(right - bw - unit * 0.7f - ALTITUDE_BOX * unit / 2)
     }
 
     private fun setControlsFor(spec: AircraftSpec, start: StartPoint) {
@@ -521,18 +519,20 @@ class HudView(
             return
         }
 
-        // From a fixed camera the pitch ladder lines up with nothing, so a small dial replaces it.
-        val fixedCamera = FlightSession.view == CameraView.FLYBY || FlightSession.view == CameraView.TOWER
+        // The figures are on the head-up display while that can be read, and along the top otherwise.
+        val glass = FlightSession.glass?.takeUnless { old }
+        val onGlass = glass?.readable == true
         val airport = FlightSession.airport?.takeIf { settings.showAirport && !t.onGround && challenge == null }
-        if (airport != null) drawRunway(canvas, airport)
+        if (airport != null) drawRunway(canvas, airport, FlightSession.glass)
         val sky = FlightSession.sky?.takeUnless { old }
         if (sky != null) drawSky(canvas, sky, challenge)
-        if (fixedCamera) drawAttitudeDial(canvas, t) else drawAttitude(canvas, t)
-        drawHeading(canvas, t)
-        if (airport != null) drawAirportPointer(canvas, t, airport)
-        drawSpeedAndAltitude(canvas, t)
+        // A fixed camera on the ground sees no world for the symbols to lie on that helps the pilot.
+        val follows = FlightSession.view == CameraView.CHASE || FlightSession.view == CameraView.LOCKED
+        if (glass != null && (glass.glass != null || settings.outsideSymbols && follows && !glass.inside)) drawSymbols(canvas, glass)
+        if (!onGlass) drawStrip(canvas, t)
+        if (airport != null) drawAirportPointer(canvas, t, airport, if (onGlass) margin + unit * 0.9f else margin + unit * (STRIP + 1.0f))
         if (challenge != null) drawChallenge(canvas, challenge)
-        drawWarnings(canvas, t, challenge, if (fixedCamera) DIAL_BOTTOM + 1.8f else WARNINGS_Y)
+        drawWarnings(canvas, t, challenge)
         drawThrottle(canvas, t)
         drawButtons(canvas, t)
         if (settings.touchStick && stickPointer >= 0) drawStick(canvas)
@@ -573,88 +573,198 @@ class HudView(
     }
 
     /**
-     * The pitch ladder, boresight and flight path marker. Seen from outside, the lower rungs
-     * would lie across the aircraft, so there the ladder stops just below the boresight.
+     * The flight symbols: pitch ladder, horizon, nose and flight path. Each is a direction in the
+     * world, put where the camera that drew the frame has it, so the horizon line lies on the
+     * horizon. In the cockpit they are on the head-up display's glass and nowhere else, with the
+     * figures beside them; from outside they are drawn only if Settings asks for them.
      */
-    private fun drawAttitude(canvas: Canvas, t: Telemetry) {
-        val cx = width / 2f
-        val cy = height / 2f
-        val ppd = height / SceneRenderer.FOV_Y_DEG   // pixels per degree, matches the camera
-        line.color = hudColor
-        dashed.color = hudColor
-
-        // Pitch ladder, rotated with the bank angle, kept clear of the heading and warnings.
-        val inside = FlightSession.view == CameraView.COCKPIT
-        val top = LADDER_TOP * unit
-        val bottom = if (inside) height * 0.88f else cy + unit * 1.6f
-        val sinRoll = sin(Math.toRadians(t.rollDeg)).toFloat()
-        val cosRoll = cos(Math.toRadians(t.rollDeg)).toFloat()
-        // Whether a point of the unrotated ladder lands between top and bottom once banked.
-        fun shown(x: Float, y: Float) = cy - (x - cx) * sinRoll + (y - cy) * cosRoll in top..bottom
+    private fun drawSymbols(canvas: Canvas, g: GlassSight) {
+        val t = g.t
+        val glass = g.glass
+        val nose = g.way(g.offNose(0.0, 0.0)) ?: return
+        val nx = px(nose[0])
+        val ny = py(nose[1])
+        // Pixels to a degree in the middle of the picture; the figures are sized by it, like the glass.
+        val ppd = (height / 2 / tan(Math.toRadians(g.fovDeg / 2)) * PI / 180).toFloat()
         canvas.save()
-        canvas.rotate(-t.rollDeg.toFloat(), cx, cy)
-        val half = unit * 3.6f
-        val gap = unit * 1.6f
-        val start = (floor((t.pitchDeg - 25) / 5) * 5).toInt()
-        for (k in start..start + 50 step 5) {
+        if (glass != null) {
+            path.rewind()
+            path.moveTo(px(glass[0]), py(glass[1]))
+            for (i in 1..3) path.lineTo(px(glass[2 * i]), py(glass[2 * i + 1]))
+            path.close()
+            // The glass takes a little of the light away, which is what lets the symbols show over cloud.
+            fill.color = Color.argb(62, 6, 30, 22)
+            canvas.drawPath(path, fill)
+            canvas.clipPath(path)
+        }
+        line.color = glassColor
+        dashed.color = glassColor
+        line.strokeWidth = if (glass != null) ppd * 0.12f else unit * 0.075f
+        dashed.strokeWidth = line.strokeWidth
+        val size = if (glass != null) ppd * 1.55f else baseText * 0.7f
+        val out = if (glass != null) 4.6 else 7.0
+        val gap = if (glass != null) 1.9 else 3.0
+
+        val first = (floor((t.pitchDeg - 25) / 5) * 5).toInt()
+        for (k in first..first + 50 step 5) {
             if (k < -90 || k > 90) continue
-            val y = cy - ((k - t.pitchDeg) * ppd).toFloat()
-            if (k == 0) continue
-            val tick = if (k > 0) unit * 0.4f else -unit * 0.4f
+            val far = if (k == 0) out * (if (glass != null) 1.4 else 2.2) else out
             for (side in SIDES) {
-                // Each half of a rung is drawn whole or not at all.
-                val outer = cx + side * half
-                if (!shown(outer, y) || !shown(cx + side * gap, y)) continue
-                if (k > 0) seg(canvas, outer, y, cx + side * gap, y) else canvas.drawLine(outer, y, cx + side * gap, y, dashed)
-                canvas.drawLine(outer, y, outer, y + tick, line)
-                if (side > 0) label(canvas, abs(k).toString(), outer + unit * 0.3f, y + unit * 0.25f, align = Paint.Align.LEFT, size = baseText * 0.7f)
+                val a = g.way(g.level(k.toDouble(), side * gap)) ?: continue
+                val b = g.way(g.level(k.toDouble(), side * far)) ?: continue
+                val x0 = px(a[0]); val y0 = py(a[1]); val x1 = px(b[0]); val y1 = py(b[1])
+                // From outside, not over the aircraft, nor under the readings along the top.
+                if (glass == null && (k < 0 && y1 > height * 0.62f || min(y0, y1) < unit * LADDER_TOP)) continue
+                // On the glass, not over the heading.
+                if (glass != null && min(y0, y1) < ny - ppd * 6.3f) continue
+                canvas.drawLine(x0, y0, x1, y1, if (k < 0) dashed else line)
+                if (k == 0) continue
+                // The ends point to the horizon.
+                val c = g.way(g.level(if (k > 0) k - 0.7 else k + 0.7, side * far)) ?: continue
+                canvas.drawLine(x1, y1, px(c[0]), py(c[1]), line)
+                if (side > 0) {
+                    canvas.save()
+                    canvas.rotate(Math.toDegrees(atan2(y1 - y0, x1 - x0).toDouble()).toFloat(), x1, y1)
+                    glassText(canvas, abs(k).toString(), x1 + size * 0.3f, y1 + size * 0.35f, size * 0.85f, Paint.Align.LEFT)
+                    canvas.restore()
+                }
             }
         }
-        canvas.restore()
 
-        // The horizon line shows wherever it is, in every view.
-        val horizonY = cy + (t.pitchDeg * ppd).toFloat()
-        if (horizonY > height * 0.12f && horizonY < height * 0.88f) {
-            canvas.save()
-            canvas.clipRect(0f, top, width.toFloat(), height.toFloat())
-            canvas.rotate(-t.rollDeg.toFloat(), cx, cy)
-            seg(canvas, cx - half * 2.4f, horizonY, cx - gap, horizonY)
-            seg(canvas, cx + gap, horizonY, cx + half * 2.4f, horizonY)
-            canvas.restore()
+        if (!inDogfight) {
+            // Where the nose points: a flat W. In a dogfight the gun's cross is there instead.
+            val w = ppd * 0.65f
+            path.rewind()
+            path.moveTo(nx - w * 2, ny); path.lineTo(nx - w, ny); path.lineTo(nx - w / 2, ny + w * 0.8f); path.lineTo(nx, ny)
+            path.lineTo(nx + w / 2, ny + w * 0.8f); path.lineTo(nx + w, ny); path.lineTo(nx + w * 2, ny)
+            canvas.drawPath(path, line)
         }
-
-        // In a dogfight seen from outside, the gun's cross is where the nose points on the picture
-        // itself, a little higher than this: two of them would only confuse.
-        if (inDogfight && !inside) return
-
-        // Boresight: where the nose points.
-        val w = unit * 0.9f
-        seg(canvas, cx - w * 2, cy, cx - w, cy)
-        seg(canvas, cx - w, cy, cx - w / 2, cy + w / 2)
-        seg(canvas, cx - w / 2, cy + w / 2, cx, cy)
-        seg(canvas, cx, cy, cx + w / 2, cy + w / 2)
-        seg(canvas, cx + w / 2, cy + w / 2, cx + w, cy)
-        seg(canvas, cx + w, cy, cx + w * 2, cy)
-
-        // Flight path marker: where the aircraft is actually going.
         if (t.trueKt > 30) {
-            val fx = (cx + t.betaDeg * ppd).toFloat().coerceIn(width * 0.25f, width * 0.75f)
-            val fy = (cy + t.alphaDeg * ppd).toFloat().coerceIn(height * 0.15f, height * 0.85f)
-            val r = unit * 0.55f
-            canvas.drawCircle(fx, fy, r, halo)
-            canvas.drawCircle(fx, fy, r, line)
-            seg(canvas, fx - r * 2.2f, fy, fx - r, fy)
-            seg(canvas, fx + r, fy, fx + r * 2.2f, fy)
-            seg(canvas, fx, fy - r, fx, fy - r * 2f)
+            // Where the aircraft is really going, held at the edge of the glass if that is off it.
+            val p = g.way(g.offNose(-t.alphaDeg.coerceIn(-7.0, 8.5), t.betaDeg.coerceIn(-9.0, 9.0)))
+            if (p != null) {
+                val x = px(p[0]); val y = py(p[1]); val r = ppd * 0.55f
+                canvas.drawCircle(x, y, r, line)
+                canvas.drawLine(x - r * 2.4f, y, x - r, y, line)
+                canvas.drawLine(x + r, y, x + r * 2.4f, y, line)
+                canvas.drawLine(x, y - r, x, y - r * 2f, line)
+            }
         }
+        if (glass != null) glassFigures(canvas, t, nx, ny, ppd, size)
+        canvas.restore()
+        line.strokeWidth = unit * 0.075f
+        dashed.strokeWidth = line.strokeWidth
+        line.color = hudColor
     }
 
-    /** Bank and pitch on a small dial under the heading, for the views from the ground. */
+    private fun px(x: Float) = (x + 1) * width / 2
+    private fun py(y: Float) = (1 - y) * height / 2
+
+    /** Text on the glass: only light, so no dark edge round it. */
+    private fun glassText(canvas: Canvas, s: String, x: Float, y: Float, size: Float, align: Paint.Align, color: Int = glassColor) {
+        text.textAlign = align
+        text.textSize = size
+        text.color = color
+        canvas.drawText(s, x, y, text)
+    }
+
+    /** Heading along the top of the head-up display, speed on its left, height on its right. */
+    private fun glassFigures(canvas: Canvas, t: Telemetry, nx: Float, ny: Float, ppd: Float, size: Float) {
+        val metric = settings.units == Units.METRIC
+        // The heading tape, two degrees of heading to one across the glass.
+        val top = ny - ppd * 7.3f
+        val base = (floor(t.headingDeg / 5) * 5).toInt()
+        for (k in -4..4) {
+            val hdg = base + k * 5
+            val x = nx + ((hdg - t.headingDeg) * ppd * 0.42f).toFloat()
+            if (abs(x - nx) > ppd * 6.3f) continue
+            canvas.drawLine(x, top, x, top - ppd * (if (hdg % 10 == 0) 0.55f else 0.3f), line)
+            if (hdg % 10 == 0 && abs(x - nx) < ppd * 5.6f) glassText(canvas, "%02d".format(((hdg % 360 + 360) % 360) / 10), x, top - ppd * 0.75f, size * 0.8f, Paint.Align.CENTER)
+        }
+        canvas.drawLine(nx, top + ppd * 0.15f, nx, top + ppd * 0.75f, line)
+
+        val left = nx - ppd * 7.6f
+        val right = nx + ppd * 11.5f
+        val speed = if (metric) t.calibratedKt * KMH_PER_KT else t.calibratedKt
+        val height = if (metric) t.altitudeFt * M_PER_FT else t.altitudeFt
+        glassText(canvas, speed.roundToInt().toString(), left, ny + size * 0.35f, size * 1.15f, Paint.Align.RIGHT)
+        canvas.drawRect(left - ppd * 3.9f, ny - size * 0.75f, left + ppd * 0.4f, ny + size * 0.65f, line)
+        glassText(canvas, height.roundToInt().toString(), right, ny + size * 0.35f, size * 1.15f, Paint.Align.RIGHT)
+        canvas.drawRect(right - ppd * 4.9f, ny - size * 0.75f, right + ppd * 0.3f, ny + size * 0.65f, line)
+        fun below(n: Int) = ny + size * (0.9f + 1.15f * n)
+        glassText(canvas, "M%.2f".format(t.mach), left, below(1), size * 0.9f, Paint.Align.RIGHT)
+        glassText(canvas, "G%.1f".format(t.loadFactor), left, below(2), size * 0.9f, Paint.Align.RIGHT)
+        glassText(canvas, "α%.0f".format(t.alphaDeg), left, below(3), size * 0.9f, Paint.Align.RIGHT)
+        glassText(canvas, climb(t), right, below(1), size * 0.9f, Paint.Align.RIGHT)
+        radar(t)?.let { glassText(canvas, "R$it", right, below(2), size * 0.9f, Paint.Align.RIGHT) }
+    }
+
+    /** Climb or descent, in the units chosen. */
+    private fun climb(t: Telemetry): String = if (settings.units == Units.METRIC) {
+        val ms = t.verticalSpeedFpm * M_PER_FT / 60.0
+        (if (ms >= 0.05) "+" else "") + (if (abs(ms) < 10) "%.1f" else "%,.0f").format(ms)
+    } else {
+        val vs = (t.verticalSpeedFpm / 10).roundToInt() * 10
+        (if (vs > 0) "+" else "") + "%,d".format(vs)
+    }
+
+    /** The radar altimeter: height above the ground, when it is close (5,000 ft, 1,500 m). */
+    private fun radar(t: Telemetry): String? {
+        if (t.heightAboveGroundM >= 1524 || t.onGround) return null
+        val step = if (settings.units == Units.METRIC) 5 else 10
+        val ra = if (settings.units == Units.METRIC) t.heightAboveGroundM else t.heightAboveGroundM / M_PER_FT
+        return "%,d".format((ra / step).roundToInt() * step)
+    }
+
+    /**
+     * The readings along the top of the screen, for every view but the head-up display's: small,
+     * in plain white on one dark strip, with bank and pitch on a dial in the middle.
+     */
+    private fun drawStrip(canvas: Canvas, t: Telemetry) {
+        val metric = settings.units == Units.METRIC
+        val spec = FlightSession.sim.spec
+        val cx = width / 2f
+        // Between the challenge's figures on the left and MENU on the right.
+        val room = width - unit * 19.5f
+        // Three figures a side on a squarish screen, where four would be too small to read.
+        val side = if (room / 8 < unit * 2.6f) 3 else 4
+        val cell = min(unit * 4.1f, room / (2 * side))
+        val dial = unit * (DIAL_RADIUS + 0.45f)
+        val half = dial + side * cell
+        fill.color = Color.argb(105, 8, 12, 16)
+        canvas.drawRoundRect(cx - half, margin, cx + half, margin + unit * STRIP, unit * 0.3f, unit * 0.3f, fill)
+        fun cell(i: Int, name: String, value: String, color: Int = hudColor) {
+            val x = if (i < 4) cx - dial - (3.5f - i) * cell else cx + dial + (i - 3.5f) * cell
+            if (i < 4 - side || i > 3 + side) return
+            // As big as fits: "+12,345" is the longest.
+            val size = min(baseText * 1.05f, cell / 4.3f)
+            glassText(canvas, name, x, margin + unit * 0.72f, min(baseText * 0.52f, cell / 6.4f), Paint.Align.CENTER, captionColor)
+            glassText(canvas, value, x, margin + unit * 1.75f, size, Paint.Align.CENTER, color)
+        }
+        val sweep = spec.sweep
+        if (sweep != null) cell(0, "WING", "%d°".format((sweep.forwardDeg + (sweep.aftDeg - sweep.forwardDeg) * t.wingSweep).roundToInt()))
+        else cell(0, "ALPHA", "%.0f°".format(t.alphaDeg))
+        cell(1, "G", "%.1f".format(t.loadFactor), if (t.loadFactor > spec.maxLoadFactor) warnColor else hudColor)
+        cell(2, "MACH", "%.2f".format(t.mach))
+        cell(3, if (metric) "KM/H" else "KNOTS", (if (metric) t.calibratedKt * KMH_PER_KT else t.calibratedKt).roundToInt().toString())
+        val alt = if (metric) t.altitudeFt * M_PER_FT else t.altitudeFt
+        cell(4, if (metric) "METRES" else "FEET", if (alt < 1000) alt.roundToInt().toString() else "%,d".format((alt / 10).roundToInt() * 10))
+        cell(5, if (metric) "M/S" else "FT/MIN", climb(t))
+        val low = radar(t)
+        // With one place for both, the height above the ground matters more near it.
+        val last = if (side == 3 && low != null && t.heightAboveGroundM < 305) 6 else 7
+        if (last == 7) cell(6, "HEADING", "%03d°".format(t.headingDeg.roundToInt() % 360))
+        if (low != null) cell(last, "RADAR", low, if (t.heightAboveGroundM < 152) amberColor else hudColor)
+        else cell(7, if (metric) "GROUND KM/H" else "GROUND KT", (if (metric) t.groundKt * KMH_PER_KT else t.groundKt).roundToInt().toString())
+        drawAttitudeDial(canvas, t)
+    }
+
+    /** Bank and pitch on a small dial in the middle of the strip: from outside, haze can hide the horizon. */
     private fun drawAttitudeDial(canvas: Canvas, t: Telemetry) {
         val cx = width / 2f
         val r = unit * DIAL_RADIUS
-        val cy = unit * (DIAL_BOTTOM - DIAL_RADIUS)
-        fill.color = Color.argb(90, 0, 0, 0)
+        val cy = margin + unit * STRIP / 2
+        fill.color = Color.rgb(74, 104, 134)
         canvas.drawCircle(cx, cy, r, fill)
         // The ground: the part of the disc below the horizon, 30 degrees of pitch to the edge.
         val drop = (t.pitchDeg / 30.0).coerceIn(-0.9, 0.9)
@@ -663,50 +773,30 @@ class HudView(
         val y = cy + (r * drop).toFloat()
         canvas.save()
         canvas.rotate(-t.rollDeg.toFloat(), cx, cy)
-        fill.color = Color.argb(110, 108, 255, 138)
+        fill.color = Color.rgb(92, 72, 50)
         canvas.drawArc(cx - r, cy - r, cx + r, cy + r, edge, 180f - 2 * edge, false, fill)
         canvas.drawLine(cx - halfChord, y, cx + halfChord, y, line)
         canvas.restore()
-        canvas.drawCircle(cx, cy, r, line)
-        seg(canvas, cx - r * 0.55f, cy, cx - r * 0.2f, cy)
-        seg(canvas, cx + r * 0.2f, cy, cx + r * 0.55f, cy)
-        seg(canvas, cx, cy - r * 0.08f, cx, cy + r * 0.08f)
-    }
-
-    private fun drawHeading(canvas: Canvas, t: Telemetry) {
-        val cx = width / 2f
-        val top = margin + unit * 0.4f
-        val span = width * TAPE_SPAN
-        val ppd = unit * TAPE_DEGREE
-        val base = (floor(t.headingDeg / 5) * 5).toInt()
-        for (k in -8..8) {
-            val hdg = base + k * 5
-            val x = cx + ((hdg - t.headingDeg) * ppd).toFloat()
-            if (abs(x - cx) > span) continue
-            val big = hdg % 10 == 0
-            seg(canvas, x, top + unit * 1.6f, x, top + unit * (if (big) 1.1f else 1.35f))
-            if (hdg % 30 == 0) {
-                val h = ((hdg % 360) + 360) % 360
-                val name = when (h) { 0 -> "N"; 90 -> "E"; 180 -> "S"; 270 -> "W"; else -> (h / 10).toString() }
-                label(canvas, name, x, top + unit * 0.8f, size = baseText * 0.8f)
-            }
-        }
-        val hd = t.headingDeg.roundToInt() % 360
-        label(canvas, "%03d".format(hd), cx, top + unit * 2.9f)
-        seg(canvas, cx, top + unit * 1.75f, cx, top + unit * 2.05f)
+        line.color = amberColor
+        canvas.drawLine(cx - r * 0.6f, cy, cx - r * 0.2f, cy, line)
+        canvas.drawLine(cx + r * 0.2f, cy, cx + r * 0.6f, cy, line)
+        canvas.drawLine(cx, cy - r * 0.05f, cx, cy + r * 0.05f, line)
+        line.color = hudColor
     }
 
     /**
      * The runway's outline over the picture, with a caret above it while it is too small to
      * see. The word is narrow enough for the gap in the pitch ladder, where it is on final.
      */
-    private fun drawRunway(canvas: Canvas, a: AirportSight) {
+    private fun drawRunway(canvas: Canvas, a: AirportSight, g: GlassSight?) {
         val c = a.corners ?: return
         fun x(i: Int) = (c[2 * i] + 1) * width / 2
         fun y(i: Int) = (1 - c[2 * i + 1]) * height / 2
         val mx = (x(0) + x(1) + x(2) + x(3)) / 4
         val my = (y(0) + y(1) + y(2) + y(3)) / 4
         if (mx < 0 || mx > width || my < 0 || my > height) return
+        // Hidden by the instrument panel, whose top is 13 degrees below the nose.
+        if (g != null && g.inside) g.way(g.offNose(-13.0, 0.0))?.let { if (my > py(it[1])) return }
         path.rewind()
         path.moveTo(x(0), y(0))
         for (i in 1..3) path.lineTo(x(i), y(i))
@@ -717,8 +807,8 @@ class HudView(
         if (a.distanceM > AIRPORT_CLOSE_M) {
             val tip = min(min(y(0), y(1)), min(y(2), y(3))) - unit * 0.25f
             caret(canvas, mx, tip, 0f, unit * 0.45f)
-            // No word at the edges, where it would run under the throttle or the buttons.
-            if (mx > throttleRect.right + unit * 2f && mx < buttons.first().rect.left - unit * 2f) label(canvas, "AIRPORT", mx, tip - unit * 0.95f, color = airportColor, size = baseText * 0.7f)
+            // No word on the head-up display, among its figures, nor at the edges, where it would run under the throttle or the buttons.
+            if (g?.readable != true && mx > throttleRect.right + unit * 2f && mx < buttons.first().rect.left - unit * 2f) label(canvas, "AIRPORT", mx, tip - unit * 0.95f, color = airportColor, size = baseText * 0.7f)
         }
         line.color = hudColor
     }
@@ -739,21 +829,28 @@ class HudView(
     }
 
     /**
-     * Which way to turn for the airport: a caret on the heading tape at its bearing, or at the
-     * tape's end pointing the shorter way round when it is off the tape. Its distance is
-     * beside the heading.
+     * Which way to turn for the airport, and how far it is: an arrow under the readings that points
+     * up when it is dead ahead, right when it is off the right wing.
      */
-    private fun drawAirportPointer(canvas: Canvas, t: Telemetry, a: AirportSight) {
-        val cx = width / 2f
-        val top = margin + unit * 0.4f
+    private fun drawAirportPointer(canvas: Canvas, t: Telemetry, a: AirportSight, y: Float) {
         val turn = ((a.bearingDeg - t.headingDeg + 540.0) % 360.0) - 180.0
-        val offset = (turn * unit * TAPE_DEGREE).toFloat()
-        val span = width * TAPE_SPAN
-        if (abs(offset) <= span) caret(canvas, cx + offset, top + unit * 1.75f, 180f, unit * 0.38f)
-        else if (offset < 0) caret(canvas, cx - span - unit * 1.1f, top + unit * 1.35f, 90f, unit * 0.45f)
-        else caret(canvas, cx + span + unit * 1.1f, top + unit * 1.35f, -90f, unit * 0.45f)
-        label(canvas, distance(a.distanceM), cx + unit * 1.6f, top + unit * 2.9f,
-            color = airportColor, size = baseText * 0.8f, align = Paint.Align.LEFT)
+        val words = "AIRPORT " + distance(a.distanceM)
+        val size = baseText * 0.75f
+        text.textSize = size
+        val x = width / 2f - text.measureText(words) / 2
+        canvas.save()
+        // The arrow turns about its own middle.
+        canvas.translate(x - unit * 0.6f, y - size * 0.35f)
+        canvas.rotate(180f + turn.toFloat())
+        path.rewind()
+        path.moveTo(0f, unit * 0.55f)
+        path.lineTo(unit * 0.36f, -unit * 0.45f); path.lineTo(0f, -unit * 0.2f); path.lineTo(-unit * 0.36f, -unit * 0.45f)
+        path.close()
+        fill.color = airportColor
+        canvas.drawPath(path, halo)
+        canvas.drawPath(path, fill)
+        canvas.restore()
+        label(canvas, words, x + unit * 0.2f, y, color = airportColor, size = size, align = Paint.Align.LEFT)
     }
 
     private fun distance(m: Double): String {
@@ -892,61 +989,8 @@ class HudView(
 
     private fun best(kind: ChallengeKind): Float? = prefs.getFloat("best.${kind.name}", 0f).takeIf { it > 0f }
 
-    private fun box(canvas: Canvas, x: Float, y: Float, w: Float, h: Float) {
-        fill.color = Color.argb(90, 0, 0, 0)
-        canvas.drawRect(x - w / 2, y - h / 2, x + w / 2, y + h / 2, fill)
-        canvas.drawRect(x - w / 2, y - h / 2, x + w / 2, y + h / 2, line)
-    }
-
-    private fun drawSpeedAndAltitude(canvas: Canvas, t: Telemetry) {
-        val cy = height / 2f
-        val sx = speedX
-        val ax = altitudeX
-        val bw = unit * SPEED_BOX
-        val bh = unit * 1.4f
-        // Lines of smaller figures under each box.
-        fun row(n: Int) = cy + bh / 2 + unit * (0.35f + 0.95f * n)
-
-        val metric = settings.units == Units.METRIC
-        label(canvas, if (metric) "KM/H CAS" else "KCAS", sx, cy - bh * 0.75f, size = baseText * 0.65f)
-        box(canvas, sx, cy, bw, bh)
-        val speed = if (metric) t.calibratedKt * KMH_PER_KT else t.calibratedKt
-        label(canvas, speed.roundToInt().toString(), sx, cy + unit * 0.32f, size = baseText * 1.15f)
-        label(canvas, "M %.2f".format(t.mach), sx, row(1), size = baseText * 0.85f)
-        val gColor = if (t.loadFactor > FlightSession.sim.spec.maxLoadFactor) warnColor else hudColor
-        label(canvas, "G %.1f".format(t.loadFactor), sx, row(2), color = gColor, size = baseText * 0.85f)
-        label(canvas, "α %.0f".format(t.alphaDeg), sx, row(3), size = baseText * 0.75f)
-        FlightSession.sim.spec.sweep?.let {
-            val deg = it.forwardDeg + (it.aftDeg - it.forwardDeg) * t.wingSweep
-            label(canvas, "WING %d°".format(deg.roundToInt()), sx, row(4), size = baseText * 0.75f)
-        }
-
-        label(canvas, if (metric) "METRES" else "FEET", ax, cy - bh * 0.75f, size = baseText * 0.65f)
-        box(canvas, ax, cy, unit * ALTITUDE_BOX, bh)
-        val alt = if (metric) t.altitudeFt * M_PER_FT else t.altitudeFt
-        val altText = if (alt < 1000) alt.roundToInt().toString() else "%,d".format((alt / 10).roundToInt() * 10)
-        label(canvas, altText, ax, cy + unit * 0.32f, size = baseText * 1.15f)
-        val vsText = if (metric) {
-            val ms = t.verticalSpeedFpm * M_PER_FT / 60.0
-            (if (ms >= 0.05) "+" else "") + (if (abs(ms) < 10) "%.1f" else "%,.0f").format(ms) + " m/s"
-        } else {
-            val vs = (t.verticalSpeedFpm / 10).roundToInt() * 10
-            (if (vs > 0) "+" else "") + "%,d".format(vs) + " fpm"
-        }
-        label(canvas, vsText, ax, row(1), size = baseText * 0.8f)
-        val gs = if (metric) t.groundKt * KMH_PER_KT else t.groundKt
-        label(canvas, "GS %d".format(gs.roundToInt()), ax, row(2), size = baseText * 0.75f)
-        // Radar altimeter: height above the ground below, when it's close (5,000 ft, 1,500 m).
-        val raM = t.heightAboveGroundM
-        if (raM < 1524 && !t.onGround) {
-            val ra = if (metric) raM else raM / M_PER_FT
-            val step = if (metric) 5 else 10
-            label(canvas, "R %,d".format((ra / step).roundToInt() * step), ax, row(3), size = baseText * 0.75f, color = if (raM < 152) amberColor else hudColor)
-        }
-    }
-
-    /** One row of warnings under the heading, [yUnits] down, on dark plates; nothing over the aircraft. */
-    private fun drawWarnings(canvas: Canvas, t: Telemetry, challenge: ChallengeState?, yUnits: Float) {
+    /** One row of warnings under the readings, on dark plates; nothing over the aircraft. */
+    private fun drawWarnings(canvas: Canvas, t: Telemetry, challenge: ChallengeState?) {
         // A flashing warning keeps its place while it is off, so the others don't jump about.
         val flash = (t.timeS * 3).toInt() % 2 == 0
         val warnings = mutableListOf<Pair<String, Int>>()
@@ -968,7 +1012,7 @@ class HudView(
         if (t.brakes) warnings += "BRAKES" to amberColor
         if (t.speedBrake) warnings += "SPEED BRAKE" to amberColor
         if (warnings.isEmpty()) return
-        val y = unit * yUnits
+        val y = unit * WARNINGS_Y
         val pad = unit * 0.4f
         val gap = unit * 0.4f
         text.textSize = baseText * 0.95f
@@ -1000,10 +1044,11 @@ class HudView(
             canvas.drawRect(r.left, r.top, r.right, r.bottom - r.height() * 0.05f, fill)
         }
         val levelY = r.bottom - r.height() * throttle.toFloat()
-        fill.color = Color.argb(120, 108, 255, 138)
+        fill.color = Color.argb(120, 196, 208, 216)
         canvas.drawRect(r.left, levelY, r.right, r.bottom, fill)
-        line.color = hudColor
+        line.color = Color.argb(90, 226, 232, 236)
         canvas.drawRoundRect(r, unit * 0.4f, unit * 0.4f, line)
+        line.color = hudColor
         canvas.drawLine(r.left - unit * 0.3f, levelY, r.right + unit * 0.3f, levelY, line)
         val pct = (throttle * 100).roundToInt()
         when {
@@ -1043,8 +1088,8 @@ class HudView(
                 Action.MENU -> "MENU" to false
             }
             val drop = b.action == Action.DROP
-            fill.color = if (drop) Color.argb(190, 90, 64, 10) else if (active) Color.argb(170, 40, 120, 64) else Color.argb(90, 0, 0, 0)
-            line.color = if (drop) amberColor else hudColor
+            fill.color = if (drop) Color.argb(190, 90, 64, 10) else if (active) Color.argb(150, 96, 128, 146) else Color.argb(105, 8, 12, 16)
+            line.color = if (drop) amberColor else if (active) Color.argb(200, 226, 232, 236) else Color.argb(70, 226, 232, 236)
             canvas.drawRoundRect(b.rect, unit * 0.4f, unit * 0.4f, fill)
             canvas.drawRoundRect(b.rect, unit * 0.4f, unit * 0.4f, line)
             label(canvas, title, b.rect.centerX(), b.rect.centerY() + unit * 0.25f, size = baseText * 0.72f, color = if (drop) amberColor else hudColor)
@@ -1066,7 +1111,7 @@ class HudView(
 
     private fun drawCameraHint(canvas: Canvas) {
         val s = when (FlightSession.view) {
-            CameraView.COCKPIT -> "Drag to look around · double-tap to look ahead"
+            CameraView.COCKPIT -> "Drag to look around · pinch to zoom · double-tap to look ahead"
             CameraView.TOWER, CameraView.FLYBY -> "Pinch to zoom · double-tap to reset"
             else -> "Drag to move the camera · pinch to zoom · double-tap to reset"
         }
@@ -1075,9 +1120,9 @@ class HudView(
 
     private fun drawStick(canvas: Canvas) {
         val r = unit * 4.5f
-        line.color = Color.argb(140, 108, 255, 138)
+        line.color = Color.argb(140, 226, 232, 236)
         canvas.drawCircle(stickOriginX, stickOriginY, r, line)
-        fill.color = Color.argb(120, 108, 255, 138)
+        fill.color = Color.argb(120, 226, 232, 236)
         canvas.drawCircle(stickOriginX + (stickX * r).toFloat(), stickOriginY - (stickY * r).toFloat(), unit * 0.9f, fill)
         line.color = hudColor
     }
@@ -1192,6 +1237,7 @@ class HudView(
             Entry("Time of day: ${s.timeOfDay.label}") { change(s.copy(timeOfDay = s.timeOfDay.next())) },
             Entry("Units: ${s.units.label}") { change(s.copy(units = s.units.next())) },
             Entry(if (s.showAirport) "Airport marker: on" else "Airport marker: off") { change(s.copy(showAirport = !s.showAirport)) },
+            Entry(if (s.outsideSymbols) "Flight symbols outside: on" else "Flight symbols outside: off") { change(s.copy(outsideSymbols = !s.outsideSymbols)) },
             Entry(if (s.showFrameRate) "Frame rate: shown" else "Frame rate: hidden") { change(s.copy(showFrameRate = !s.showFrameRate)) },
             Entry(if (s.checkForUpdates) "Update check at start: on" else "Update check at start: off") {
                 val on = !s.checkForUpdates
@@ -1224,16 +1270,12 @@ class HudView(
         const val KMH_PER_KT = 1.852
         const val M_PER_FT = 0.3048
         // Sizes and places in units (1/24 of the screen's short side), from the top where they are heights.
-        const val SPEED_BOX = 3.8f
-        const val ALTITUDE_BOX = 4.6f
+        /** How tall the strip of readings is. */
+        const val STRIP = 2.2f
         const val WARNINGS_Y = 5.7f
         const val LADDER_TOP = 6.3f
-        /** The heading tape: units to a degree, and how far it runs each side as a share of the width. */
-        const val TAPE_DEGREE = 0.45f
-        const val TAPE_SPAN = 0.18f
         /** Nearer than this the runway is plain to see, and only its outline is drawn. */
         const val AIRPORT_CLOSE_M = 3500.0
-        const val DIAL_RADIUS = 1.9f
-        const val DIAL_BOTTOM = 8.4f
+        const val DIAL_RADIUS = 1.0f
     }
 }

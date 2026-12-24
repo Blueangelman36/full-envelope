@@ -182,7 +182,7 @@ internal object ModelBombers {
         for (s in listOf(-1.0, 1.0)) {
             parts += ModelKit.door(PartKind.NOSE_DOOR, Vec3(noseX + 3.2, s * 0.45, 0.69), Vec3(noseX - 0.4, s * 0.45, 0.74), Vec3(0.0, -s * 0.44, 0.0), s, skin)
         }
-        parts += ModelKit.cockpit(eye, 0.85)
+        parts += Cockpits.build(spec, eye)
         parts += ModelKit.strobes(fin.at(1.0, 0.6), Vec3(2.0, 0.0, 0.72))
         return ModelKit.shaded(Markings.paint(parts, Markings.swingWing()), spec.nozzles.map { it to 0.75 })
     }
@@ -300,7 +300,7 @@ internal object ModelBombers {
             val hinge = belly(mainX, 7.0)
             parts += ModelKit.door(PartKind.MAIN_DOOR, Vec3(mainX + 1.9, side * 7.0, hinge + 0.03), Vec3(mainX - 1.9, side * 7.0, hinge + 0.03), Vec3(0.0, -side * 1.75, belly(mainX, 5.25) - hinge), side, skin, 75.0)
         }
-        parts += ModelKit.cockpit(eye, 0.9)
+        parts += Cockpits.build(spec, eye)
         parts += ModelKit.strobes(Vec3(1.0, 0.0, -1.68), Vec3(1.0, 0.0, 1.52))
         return ModelKit.shaded(Markings.paint(parts, Markings.flyingWing()), spec.nozzles.map { Vec3(-5.6, it.y, -0.3) to 0.8 })
     }
@@ -455,7 +455,7 @@ internal object ModelBombers {
                 Planform.Station(Vec3(10.6, hang.y, -0.56), Vec3(5.2, hang.y, -0.56), 0.16, 0.16),
             ), Vec3.Y), 0.0, 1.0, 0.0, 1.0, skin, nu = 4, nv = 8)
         })
-        parts += ModelKit.cockpit(eye, 0.9)
+        parts += Cockpits.build(spec, eye)
         parts += ModelKit.strobes(fin.at(1.0, 0.5), Vec3(0.0, 0.0, 1.98))
         return ModelKit.shaded(Markings.paint(parts, Markings.heavy()), spec.nozzles.flatMap { n -> listOf(n + Vec3(0.0, -0.74, 0.0) to 0.6, n + Vec3(0.0, 0.74, 0.0) to 0.6) })
     }

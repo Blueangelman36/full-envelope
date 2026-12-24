@@ -538,59 +538,6 @@ internal object ModelKit {
         }, (a + b) / 2.0, (b - a).normalized().let { if (it.x < 0) it * -1.0 else it }, side, travel = sign(across.y) * Math.toRadians(openDeg))
     }
 
-    // ---- Cockpit ----------------------------------------------------------------------------
-
-    /**
-     * The inside of the cockpit, for the cockpit view, in front of the eye [e]: glare shield,
-     * an instrument panel with displays, side consoles and the window frame.
-     */
-    fun cockpit(e: Vec3, halfWidth: Double = 0.42, frame: Boolean = true): Part {
-        val m = MeshBuilder()
-        val panel = rgb(0.10f, 0.10f, 0.11f, 0.1f)
-        // The glare shield is about 14 degrees below the eye line, and the tops of the displays
-        // show under its lip along the bottom of the 50-degree view.
-        val gx = e.x + 1.08
-        val gz = e.z + 0.30
-        val near = gx - 0.2
-        m.box(Vec3(gx, e.y, gz), Vec3(0.20, halfWidth, 0.015), panel)
-        m.quad(Vec3(near, e.y - halfWidth, gz), Vec3(near, e.y + halfWidth, gz),
-            Vec3(near + 0.03, e.y + halfWidth, gz + 0.5), Vec3(near + 0.03, e.y - halfWidth, gz + 0.5), panel)
-        // A dark shelf in front of the panel, so the hull never shows through the floor.
-        m.quad(Vec3(near, e.y - halfWidth, gz + 0.115), Vec3(near, e.y + halfWidth, gz + 0.115),
-            Vec3(e.x + 0.1, e.y + halfWidth, gz + 0.115), Vec3(e.x + 0.1, e.y - halfWidth, gz + 0.115), panel)
-        val n = (halfWidth / 0.14).toInt().coerceIn(3, 6)
-        val pitch = 2 * halfWidth / n
-        for (k in 0 until n) {
-            val y = e.y - halfWidth + (k + 0.5) * pitch
-            fun face(y0: Double, y1: Double, z0: Double, z1: Double, lift: Double, color: FloatArray) {
-                val x = near - lift
-                m.quad(Vec3(x, y + y0 * pitch, gz + z0), Vec3(x, y + y1 * pitch, gz + z0), Vec3(x, y + y1 * pitch, gz + z1), Vec3(x, y + y0 * pitch, gz + z1), color)
-            }
-            face(-0.44, 0.44, 0.022, 0.112, 0.002, rgb(0.20f, 0.21f, 0.22f, 0.1f))
-            face(-0.40, 0.40, 0.027, 0.107, 0.004, rgb(0.02f, 0.07f, 0.07f, -1f))
-            val lit = rgb(0.25f, 0.75f, 0.42f, -1f)
-            when (k % 3) {
-                0 -> for (j in 0..3) face(-0.32, -0.05 + 0.09 * ((j * 7) % 4), 0.036 + 0.017 * j, 0.040 + 0.017 * j, 0.006, lit)
-                1 -> {   // an attitude display: sky over ground
-                    face(-0.34, 0.34, 0.033, 0.067, 0.006, rgb(0.12f, 0.33f, 0.52f, -1f))
-                    face(-0.34, 0.34, 0.067, 0.101, 0.006, rgb(0.33f, 0.22f, 0.12f, -1f))
-                    face(-0.16, 0.16, 0.0655, 0.0685, 0.008, rgb(0.95f, 0.85f, 0.35f, -1f))
-                }
-                else -> for (j in 0..4) face(-0.30 + 0.13 * j, -0.23 + 0.13 * j, 0.090 - 0.010 * ((j * 5) % 6), 0.100, 0.006, if (j == 3) rgb(0.95f, 0.65f, 0.2f, -1f) else lit)
-            }
-        }
-        for (s in listOf(-1.0, 1.0)) m.box(Vec3(e.x - 0.1, e.y + s * (halfWidth + 0.05), e.z + 0.45), Vec3(0.7, 0.07, 0.05), panel)
-        if (frame) {
-            // Window posts either side of the windscreen, and the bar along its top.
-            val post = rgb(0.16f, 0.17f, 0.18f, 0.1f)
-            for (s in listOf(-1.0, 1.0)) {
-                m.cylinder(Vec3(gx + 0.25, e.y + s * halfWidth * 1.0, gz + 0.32), Vec3(gx - 0.35, e.y + s * halfWidth * 1.3, e.z - 0.42), 0.025, post, 6)
-            }
-            m.cylinder(Vec3(gx - 0.35, e.y - halfWidth * 1.3, e.z - 0.42), Vec3(gx - 0.35, e.y + halfWidth * 1.3, e.z - 0.42), 0.025, post, 6)
-        }
-        return Part(PartKind.COCKPIT, m.build())
-    }
-
     // ---- Shading worked out once ---------------------------------------------------------------
 
     /** Paint that soot settles on: skin, but not glass, lights, tyres or bare metal. */

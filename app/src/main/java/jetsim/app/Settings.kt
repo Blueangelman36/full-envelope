@@ -37,6 +37,8 @@ data class Settings(
     val showFrameRate: Boolean = false,
     /** Marks the runway on the HUD, with its distance and which way to turn. */
     val showAirport: Boolean = true,
+    /** The pitch ladder and flight path over the view from behind; the cockpit's head-up display always has them. */
+    val outsideSymbols: Boolean = false,
     val checkForUpdates: Boolean = true,
     /** Other aircraft in the sky, and where. */
     val traffic: TrafficMode = TrafficMode.OFF,
@@ -54,6 +56,7 @@ data class Settings(
             .putString("units", units.name)
             .putBoolean("showFrameRate", showFrameRate)
             .putBoolean("showAirport", showAirport)
+            .putBoolean("outsideSymbols", outsideSymbols)
             .putBoolean("checkForUpdates", checkForUpdates)
             .putString("traffic", traffic.name)
             .putString("aircraft", aircraft)
@@ -72,6 +75,7 @@ data class Settings(
                 units = enumOr(prefs.getString("units", null), d.units),
                 showFrameRate = prefs.getBoolean("showFrameRate", d.showFrameRate),
                 showAirport = prefs.getBoolean("showAirport", d.showAirport),
+                outsideSymbols = prefs.getBoolean("outsideSymbols", d.outsideSymbols),
                 checkForUpdates = prefs.getBoolean("checkForUpdates", d.checkForUpdates),
                 traffic = enumOr(prefs.getString("traffic", null), d.traffic),
                 aircraft = prefs.getString("aircraft", null) ?: d.aircraft,

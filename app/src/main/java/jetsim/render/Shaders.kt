@@ -144,20 +144,31 @@ vec3 fogColor(vec3 dir) {
     hz = l > 0.0001 ? hz / l : vec2(1.0, 0.0);
     return skyColor(normalize(vec3(hz.x, 0.015 - uDip, hz.y)));
 }
-float fogAmount(vec3 rel) {
+float hazeDepth(vec3 rel) {
     float dist = length(rel);
     float k = rel.y / 2200.0;
     float f = abs(k) > 0.001 ? (1.0 - exp(-k)) / k : 1.0 - 0.5 * k;
-    float od = uFogDensity * exp(-uCamY / 2200.0) * dist * f;
-    return 1.0 - exp(-od);
+    return uFogDensity * exp(-uCamY / 2200.0) * dist * f;
+}
+float fogAmount(vec3 rel) {
+    return 1.0 - exp(-hazeDepth(rel));
 }
 // Less than one step of the screen's brightness, different at each pixel: without it the
 // smooth sky shows as rings, each one step darker than the next.
 float dither() {
     return (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0;
 }
+// Air scatters blue light most: hills a long way off turn blue before they turn pale.
 vec3 applyFog(vec3 col, vec3 rel) {
-    return mix(col, fogColor(normalize(rel)), fogAmount(rel));
+    return mix(col, fogColor(normalize(rel)), 1.0 - exp(-hazeDepth(rel) * vec3(0.78, 1.0, 1.30)));
+}
+// The last step for everything drawn: colours as a camera takes them, not as paint. Less
+// colour, a little more contrast, and bright things that run up to white instead of stopping there.
+vec3 film(vec3 c) {
+    c = max(mix(vec3(dot(c, vec3(0.30, 0.59, 0.11))), c, 0.82), 0.0);
+    vec3 over = max(c - 0.65, 0.0);
+    c = min(c, vec3(0.65)) + over / (1.0 + over / 0.35);
+    return mix(c, c * c * (3.0 - 2.0 * c), 0.35);
 }
 """
 
@@ -213,21 +224,21 @@ void main() {
         // Cirrus: ice cloud 9.5 km up, combed out into streaks by the wind. Gone by the time
         // you climb to it.
         vec2 at = uCamEn + vec2(dir.x, -dir.z) * ((9500.0 - uCamY) / dir.y);
-        vec2 c = vec2(at.x * 0.8 + at.y * 0.6, at.y * 0.8 - at.x * 0.6) / vec2(11000.0, 2600.0) + 60.0;
+        vec2 c = vec2(at.x * 0.8 + at.y * 0.6, at.y * 0.8 - at.x * 0.6) / vec2(9000.0, 3800.0) + 60.0;
         vec4 broad = tnoise(c * 0.45);
         c += (broad.zw - 0.5) * vec2(0.8, 2.2);
         float wisps = 0.5 * tnoise(c).x + 0.3 * tnoise(c * vec2(2.0, 3.1)).y + 0.2 * tnoise(c * vec2(3.0, 8.3)).z;
-        float ice = smoothstep(0.36, 0.80, wisps) * smoothstep(0.35, 0.72, broad.x);
+        float ice = smoothstep(0.40, 0.86, wisps) * smoothstep(0.35, 0.72, broad.x);
         ice *= smoothstep(0.03, 0.22, dir.y) * (1.0 - smoothstep(6000.0, 8800.0, uCamY));
         vec3 white = mix(vec3(1.0), uSunCol, 0.55) * (0.92 + 0.35 * pow(toSun, 8.0));
-        col = mix(col, white, 0.55 * ice);
+        col = mix(col, white, 0.42 * ice);
         sun *= 1.0 - 0.5 * ice;
     }
     // A milky band just above the horizon, thinning out as you climb.
     float above = max(dir.y + uDip, 0.0);
     col = mix(col, fogColor(dir) * 1.03, exp(-above * 40.0) * 0.5);
     col += mix(vec3(1.0), uSunCol, 0.6) * sun * 4.0;
-    frag = vec4(col + dither(), 1.0);
+    frag = vec4(film(col) + dither(), 1.0);
 }
 """
 
@@ -449,6 +460,9 @@ void main() {
     col *= 0.88 + 0.22 * tnoise(land / 6000.0).x + 0.10 * (tnoise(land / 960.0).y - 0.5);
     if (px < 3.0) col *= 1.0 + (tnoise(p / 25.0).z - 0.5) * 0.16 * (1.0 - smoothstep(0.5, 3.0, px));
 
+    // From the air, crops and grass are duller and browner than they are underfoot.
+    col = mix(vec3(dot(col, vec3(0.30, 0.59, 0.11))), col, 0.84) * vec3(1.03, 1.0, 0.98);
+
     // Sunlight on the slopes, scaled so flat ground at midday keeps its colour.
     n = normalize(n + vec3(trees.r - 0.5, 0.0, trees.g - 0.5) * 1.9 * treeK);
     float diff = max(dot(n, uSunDir), 0.0);
@@ -479,7 +493,7 @@ void main() {
         col = mix(col, water, smoothstep(0.42, 0.50, lake));
     }
 
-    frag = vec4(applyFog(col, vRel) + dither(), 1.0);
+    frag = vec4(film(applyFog(col, vRel)) + dither(), 1.0);
 }
 """
 
@@ -568,7 +582,7 @@ void main() {
         if (white) col = vec3(0.86) * grain * (0.9 + 0.1 * fnoise(vLocal * 0.7));
     }
     col *= 0.48 * uSkyLight + 0.72 * uSunCol * uSunDir.y * sunThroughClouds(vWorld, 0.0);
-    frag = vec4(applyFog(col, vRel), 1.0);
+    frag = vec4(film(applyFog(col, vRel)), 1.0);
 }
 """
 
@@ -655,7 +669,7 @@ void main() {
         float along = dot(v, normalize(uModel[0].xyz));
         float across = sqrt(max(1.0 - along * along, 0.0));
         float facing = min(abs(dot(normalize(vNormal), v)) / max(across, 0.02), 1.0);
-        frag = vec4(albedo, uAlpha * gloss * facing * sqrt(facing));
+        frag = vec4(film(albedo), uAlpha * gloss * facing * sqrt(facing));
         return;
     }
     float alpha = uAlpha;
@@ -716,7 +730,7 @@ void main() {
             alpha = uAlpha * mix(0.45, 1.0, fres);
         }
     }
-    frag = vec4(applyFog(col, vRel), alpha);
+    frag = vec4(film(applyFog(col, vRel)), alpha);
 }
 """
 
@@ -836,7 +850,7 @@ void main() {
     col = mix(col, fogColor(normalize(vRel)), fog);
     a *= 1.0 - 0.85 * fog;
     a *= smoothstep(40.0, 250.0, length(vRel));
-    frag = vec4(col + dither(), a * 0.96);
+    frag = vec4(film(col) + dither(), a * 0.96);
 }
 """
 
@@ -864,7 +878,7 @@ void main() {
     float a = vAlphaAcross.x * (1.0 - across * across);
     float fog = fogAmount(vRel);
     vec3 col = mix(uColour, fogColor(normalize(vRel)), fog);
-    frag = vec4(col, a * (1.0 - 0.7 * fog));
+    frag = vec4(film(col), a * (1.0 - 0.7 * fog));
 }
 """
 }
