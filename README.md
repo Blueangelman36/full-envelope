@@ -94,6 +94,9 @@ can watch this repository's Releases page and install new versions for you.
   and gear light works, and so do the first twelve warning lights (stall, over g, speed, fuel and so on); the
   switches and keys are for show. Drag to look round, pinch to
   read a gauge. Your head sinks in a hard pull and shakes near the stall.
+  Each has its own windows too: the fighter's clear canopy with low sides, the reconnaissance jet's two
+  triangular panes under a peaked frame, the rocket plane's metal lid with a slot each side. In the fighter, the
+  reconnaissance jet, the swing-wing bomber and the Mach 3 bomber you see the nose ahead of you.
 - **Move the camera**: drag anywhere that isn't a control to swing the camera round the jet
   (in the cockpit: to look round); pinch to zoom; double-tap to put it back. It stays where
   you leave it, for each view, even after you close the app.
@@ -253,11 +256,11 @@ Tap a setting to change it; each is kept between launches.
   - Light (`Daylight.kt`): six hours of the day from dawn to dusk, and everything between them. Distance turns hills
     blue before it turns them pale, and a last step gives every colour the range a camera has:
     less colour, a little more contrast, no hard edge at white.
-  - Cockpits (`Cockpit.kt`): three kinds (one big canopy, a framed canopy, a two-seat flight
-    deck) with a layout and colours for each aircraft, after photos of the real panels: the rocket plane's white arch of
+  - Cockpits (`Cockpit.kt`): a layout and colours for each aircraft, after photos of the real panels: the rocket plane's white arch of
     dials, the heavy bomber's green screens and 32 engine dials, the Mach 3 bomber's tapes, the
     fighter's and flying wing's square screens. The instruments
-    are drawn as shapes, 30 times a second.
+    are drawn as shapes, 30 times a second. `CockpitWindows.kt` has each aircraft's window frames, and cuts the
+    nose of the 3D model along the windscreen so the pilot sees it.
   - The aircraft: each shaped after photos and three-view drawings of the real one, 6,800
     to 19,500 triangles; intakes with depth, framed windows, uneven panel lines, streaks and
     soot; shaded by its own shape, worked out once when it loads; reflections of the sky.
@@ -343,7 +346,9 @@ the dogfight to a win (about 5 minutes); flying straight on in the dogfight gets
 `SkySightTest` checks the marks on the HUD, the rings and the shots. `CockpitTest` checks that every
 instrument is drawn whatever the flight (upside down, off the end of its scale), that none
 overlaps another or leaves its panel, that no part of the hull comes into the cockpit, and that the
-head-up display's horizon lies on the real one. The 3D models are checked too:
+head-up display's horizon lies on the real one. It also checks that every aircraft has its own window frame, that the
+windscreen stands on the nose to 3 cm, that no daylight shows under the windows, that the nose shows where it should without hiding the
+runway, and that nothing but glass is in front of the pilot. The 3D models are checked too:
 the wheels of every model reach exactly where its flight model puts them, and nothing else
 hangs lower; the points that scrape or crash follow the model's outline to 0.45 m; the front
 wheels carry the right share of the weight, and the tail clears the runway at the take-off
@@ -366,6 +371,16 @@ everything moved, and from the cockpit; CI keeps the pictures with each run as
 
 ## What is not verified
 
+- **The views out of the cockpits of 2026-12-24 have not been on a phone.** They were checked by the tests and in
+  pictures of the game's own renderer on a PC, on approach too. A cockpit frame there takes 18 to 20 ms,
+  against 17 to 19 for the version before, measured one after the other.
+  - The windows follow photos of the real cockpits. Their exact sizes, and how many degrees of nose
+    show, are judged by eye: no measured figure was found, only an unconfirmed 15° of view over the fighter's nose.
+  - The 3D models are smooth from nose to roof, where the real windscreens stand up. So in the swing-wing bomber,
+    the reconnaissance jet and the Mach 3 bomber the pilot's view of the nose is lowered, by up to 28 cm.
+    From outside nothing changed.
+  - No nose shows in the flying wing or the heavy bomber, where it falls away below the panel's edge (the photos
+    show none either), or in the rocket plane, where the beam between its two windows hides it.
 - **The wind, turbulence and weather of 2026-12-23 have not been on a phone.** They were checked by the
   tests and in pictures of the game's own renderer and HUD on a PC. How the bumps feel by tilt, whether a crosswind
   landing is fair for a person, and whether the bars are easy to drag with a thumb are untried.

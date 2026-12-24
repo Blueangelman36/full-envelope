@@ -606,7 +606,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
             GLES30.glPolygonOffset(2f, 4f)
             GLES30.glUseProgram(depthProgram)
             GLES30.glUniformMatrix4fv(loc(depthProgram, "uLight"), 1, false, viewProj, 0)
-            drawParts(depthProgram, own) { it == PartKind.COCKPIT }
+            drawParts(depthProgram, own) { it == PartKind.COCKPIT || it == PartKind.PROW }
             GLES30.glDisable(GLES30.GL_POLYGON_OFFSET_FILL)
             GLES30.glColorMask(true, true, true, true)
         }
@@ -733,7 +733,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
                 when (k) {
                     PartKind.CANOPY, PartKind.NOZZLE_GLOW -> false
                     PartKind.PILOT, PartKind.NOSE -> !inside
-                    PartKind.COCKPIT -> inside
+                    PartKind.COCKPIT, PartKind.PROW -> inside
                     PartKind.STROBES -> strobeOn
                     PartKind.PYLON -> airLaunch
                     PartKind.FLAP_PLUG -> !airLaunch
@@ -916,7 +916,7 @@ class SceneRenderer : GLSurfaceView.Renderer {
             when (k) {
                 PartKind.CANOPY, PartKind.STROBES, PartKind.NOZZLE_GLOW -> false
                 PartKind.PILOT, PartKind.NOSE -> !(inCockpit && c === own)
-                PartKind.COCKPIT -> inCockpit && c === own
+                PartKind.COCKPIT, PartKind.PROW -> inCockpit && c === own
                 PartKind.PYLON -> joined != null
                 PartKind.FLAP_PLUG -> joined == null
                 else -> true

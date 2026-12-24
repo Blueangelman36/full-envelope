@@ -58,7 +58,7 @@ class ModelPreviewTest {
             PartKind.SPEED_BRAKE -> -Math.toRadians(55.0) * pose.brake
             PartKind.NOSE_GEAR, PartKind.MAIN_GEAR -> if (pose.gear < 0.01) null else part.travel * retract
             PartKind.NOSE_DOOR, PartKind.MAIN_DOOR -> part.travel * min(1.0, pose.gear * 5)
-            PartKind.STROBES, PartKind.NOZZLE_GLOW, PartKind.COCKPIT, PartKind.PYLON -> null
+            PartKind.STROBES, PartKind.NOZZLE_GLOW, PartKind.COCKPIT, PartKind.PROW, PartKind.PYLON -> null
             else -> 0.0
         }
     }
@@ -71,7 +71,7 @@ class ModelPreviewTest {
         for (part in AircraftModels.build(spec).parts) {
             // As SceneRenderer draws them: the cockpit interior only from inside, the nose,
             // canopy and pilot only from outside.
-            val inside = part.kind == PartKind.COCKPIT
+            val inside = part.kind == PartKind.COCKPIT || part.kind == PartKind.PROW
             val outside = part.kind == PartKind.NOSE || part.kind == PartKind.CANOPY || part.kind == PartKind.PILOT
             if ((cockpitView && outside) || (!cockpitView && inside)) continue
             val ang = (if (inside) 0.0 else angle(part, spec, pose)) ?: continue

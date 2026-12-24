@@ -36,7 +36,8 @@ object AircraftModels {
     /** The model for [spec], about its centre of gravity. */
     fun build(spec: AircraftSpec): AircraftModel {
         val m = onDrawing(spec.onDrawing())
-        return AircraftModel(m.parts.map { it.movedBy(-spec.cgOnDrawing) }, m.skin, m.flameWidth, m.flameLength)
+        val parts = m.parts.map { it.movedBy(-spec.cgOnDrawing) }
+        return AircraftModel(parts + parts.filter { it.kind == PartKind.NOSE }.map { CockpitWindows.prow(spec, it, spec.cockpit) }.filter { it.mesh.isNotEmpty() }, m.skin, m.flameWidth, m.flameLength)
     }
 
     /**
@@ -55,7 +56,7 @@ object AircraftModels {
     fun solid(model: AircraftModel, wheels: Boolean): FloatArray {
         val out = MeshBuilder()
         for (p in model.parts) {
-            if (p.kind in setOf(PartKind.NOZZLE_GLOW, PartKind.STROBES, PartKind.PYLON, PartKind.COCKPIT)) continue
+            if (p.kind in setOf(PartKind.NOZZLE_GLOW, PartKind.STROBES, PartKind.PYLON, PartKind.COCKPIT, PartKind.PROW)) continue
             if (!wheels && (p.kind == PartKind.NOSE_GEAR || p.kind == PartKind.MAIN_GEAR)) continue
             // With the wheels down the doors hang open; everything else is as it was built.
             val angle = if (wheels && (p.kind == PartKind.NOSE_DOOR || p.kind == PartKind.MAIN_DOOR)) p.travel else 0.0

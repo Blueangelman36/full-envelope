@@ -252,10 +252,11 @@ internal enum class Grip { SIDE_STICK, STICK, YOKE }
  * and walls, and its instruments. [hud]: it has a head-up display, a glass in front of the pilot.
  * [arch]: the panel's top is a round arch instead of nearly straight. [knobs]: the colour of the
  * throttles' ends. [plates]: the panel's separate plates (left, top, right, bottom).
+ * [low]: how much lower than in the others the panel is, to see the nose over it.
  */
 internal class CockpitPlan(
     val shell: Shell, val half: Double, val panel: FloatArray, val wall: FloatArray, val gauges: List<Gauge>, val grip: Grip,
-    val knobs: FloatArray, val plates: List<DoubleArray> = emptyList(), val hud: Boolean = false, val arch: Boolean = false,
+    val knobs: FloatArray, val plates: List<DoubleArray> = emptyList(), val hud: Boolean = false, val arch: Boolean = false, val low: Double = 0.0,
 )
 
 /**
@@ -331,7 +332,7 @@ internal object Cockpits {
                 Gauge(Dial.KEYS, 0.0, 0.049, 0.050, 0.030), Gauge(Dial.FIGURES, -0.103, 0.050, 0.040, 0.030), Gauge(Dial.ATTITUDE, 0.100, 0.052, 0.033),
                 Gauge(Dial.MAP_SCREEN, 0.0, 0.197, 0.096), Gauge(Dial.SYSTEMS_SCREEN, -0.212, 0.190, 0.080), Gauge(Dial.ENGINE_SCREEN, 0.212, 0.190, 0.080),
                 Gauge(Dial.CAPTIONS, 0.0, 0.352, 0.070, 0.024), Gauge(Dial.GEAR, -0.352, 0.120, 0.030), Gauge(Dial.SWITCHES, 0.352, 0.130, 0.036, 0.055)),
-                Grip.SIDE_STICK, black, listOf(plate(-0.155, 0.012, 0.155, 0.088), plate(-0.31, 0.095, 0.31, 0.30)), hud = true)
+                Grip.SIDE_STICK, black, listOf(plate(-0.155, 0.012, 0.155, 0.088), plate(-0.31, 0.095, 0.31, 0.30)), hud = true, low = 0.03)
             // Pale blue-grey, two tall screens to a seat with standby dials between them, engine tapes in the middle.
             "swb" -> CockpitPlan(Shell.DECK, 1.02, rgb(0.50, 0.545, 0.56), rgb(0.42, 0.45, 0.46), seats.flatMap { u -> listOf(
                 Gauge(Dial.FLIGHT_SCREEN, u - 0.122, 0.138, 0.071, 0.108), Gauge(Dial.MAP_SCREEN, u + 0.122, 0.138, 0.071, 0.108),
@@ -379,7 +380,7 @@ internal object Cockpits {
                 Gauge(Dial.AIRSPEED, -0.236, 0.122, 0.046), Gauge(Dial.ALTITUDE, -0.236, 0.226, 0.046), Gauge(Dial.HEIGHT, 0.236, 0.122, 0.046), Gauge(Dial.VELOCITY, 0.236, 0.226, 0.046),
                 Gauge(Dial.LOAD, -0.120, 0.298, 0.042), Gauge(Dial.THRUST, 0.105, 0.296, 0.034), Gauge(Dial.FUEL, 0.182, 0.312, 0.034),
                 Gauge(Dial.GEAR, -0.322, 0.185, 0.030), Gauge(Dial.CAPTIONS, 0.322, 0.215, 0.030, 0.075)),
-                Grip.STICK, rgb(0.70, 0.70, 0.68), arch = true)
+                Grip.STICK, rgb(0.70, 0.70, 0.68), arch = true, low = 0.035)
         }
     }
 
@@ -389,12 +390,13 @@ internal object Cockpits {
         return when {
             plan.arch -> -0.045 + 0.125 * (1 - sqrt(1 - 0.97 * x * x)) / 0.827
             plan.shell == Shell.DECK -> 0.018 * x * x * x * x
+            plan.shell == Shell.BUBBLE -> 0.070 * x * x * x * x
             else -> 0.018 * x * x
         }
     }
 
-    /** Puts [pen] on the instrument panel in front of an eye at [e]. */
-    fun onPanel(pen: Pen, e: Vec3) = pen.on(e + PANEL_AT, Vec3.Y, PANEL_DOWN)
+    /** Puts [pen] on the instrument panel of [plan] in front of an eye at [e]. */
+    fun onPanel(pen: Pen, plan: CockpitPlan, e: Vec3) = pen.on(e + PANEL_AT + Vec3(0.0, 0.0, plan.low), Vec3.Y, PANEL_DOWN)
 
     // ---- The parts that never move -------------------------------------------------------------
 
@@ -414,28 +416,36 @@ internal object Cockpits {
             if (facing >= 0) quad(a, b, c, d, col) else quad(a, d, c, b, col)
         }
 
-        // Glare shield, black, from its lip out to where the nose would show, and the panel under it.
+        // Glare shield, black, from its lip out to the windscreen's foot, and the panel under it.
+        val windows = CockpitWindows.of(spec)
+        val corner = windows.foot.last()
+        val sill = windows.sill
         val strips = if (deck) 16 else 18
         fun edge(k: Int) = (mid + (2.0 * k / strips - 1) * w).let { y -> Pair(y, topEdge(plan, y - e.y, e.y - mid)) }
         val foot = 0.40
+        val lip = 0.186 + plan.low
         for (k in 0 until strips) {
             val (y0, z0) = edge(k); val (y1, z1) = edge(k + 1)
-            m.inner(p(0.795, y0, 0.186 + z0), p(0.795, y1, 0.186 + z1), p(1.25, y1, 0.246 + z1), p(1.25, y0, 0.246 + z0), black)
-            m.inner(p(0.795, y0, 0.186 + z0), p(0.795, y1, 0.186 + z1), p(0.80, y1, 0.206 + z1), p(0.80, y0, 0.206 + z0), rgb(0.06, 0.06, 0.065))
-            fun q(y: Double, v: Double) = PANEL_AT.let { a -> p(a.x + PANEL_DOWN.x * v, y, a.z + PANEL_DOWN.z * v) }
+            fun foot(y: Double) = CockpitWindows.footAt(windows, (y - mid) / w * corner.y).let { p(it.x, mid + it.y, it.z) }
+            m.inner(p(0.795, y0, lip + z0), p(0.795, y1, lip + z1), foot(y1), foot(y0), black)
+            m.inner(p(0.795, y0, lip + z0), p(0.795, y1, lip + z1), p(0.80, y1, lip + 0.020 + z1), p(0.80, y0, lip + 0.020 + z0), rgb(0.06, 0.06, 0.065))
+            fun q(y: Double, v: Double) = PANEL_AT.let { a -> p(a.x + PANEL_DOWN.x * v, y, a.z + plan.low + PANEL_DOWN.z * v) }
             m.inner(q(y0, z0 - 0.012), q(y1, z1 - 0.012), q(y1, foot), q(y0, foot), panel)
         }
         // The space for the legs under it, floor, walls and the bulkhead behind.
         m.inner(p(0.735, mid - w, 0.592), p(0.735, mid + w, 0.592), p(1.05, mid + w, 0.95), p(1.05, mid - w, 0.95), black)
         m.inner(p(1.05, mid - w, 0.95), p(1.05, mid + w, 0.95), p(-0.7, mid + w, 0.95), p(-0.7, mid - w, 0.95), dark)
         m.inner(p(-0.7, mid - w, 0.15), p(-0.7, mid + w, 0.15), p(-0.7, mid + w, 0.95), p(-0.7, mid - w, 0.95), wall)
-        val sill = wall.shade(0.8f)
+        val rail = wall.shade(0.8f)
         for (s in listOf(-1.0, 1.0)) {
             val y = mid + s * w
-            m.inner(p(0.80, y, 0.185), p(-0.7, y, 0.150), p(-0.7, y, 0.95), p(0.80, y, 0.95), wall)
-            m.inner(p(1.25, y, 0.265), p(0.80, y, 0.205), p(0.80, y, 0.95), p(1.25, y, 0.95), wall)
+            m.inner(p(0.84, y, sill + 0.011), p(-0.7, y, sill - 0.024), p(-0.7, y, 0.95), p(0.84, y, 0.95), wall)
+            // Under the glare shield, beside the pedals; and what closes the corner between panel, sill and windscreen.
+            m.inner(p(1.25, y, 0.47), p(0.84, y, 0.40), p(0.84, y, 0.95), p(1.25, y, 0.95), wall)
+            val end = p(0.795, y, lip + topEdge(plan, y - e.y, e.y - mid)); val out = p(corner.x, mid + s * corner.y, corner.z)
+            m.inner(end, out, p(0.80, y, 0.45), p(0.80, y, sill + 0.011), black)
             // The rail the canopy or the window sits on.
-            m.box(p(0.05, y + s * 0.01, 0.174), Vec3(0.75, 0.030, 0.018), sill)
+            m.box(p(0.05, y + s * 0.01, sill), Vec3(0.75, 0.030, 0.018), rail)
             if (!deck || s < 0) console(m, p(0.05, y - s * 0.085, 0.50), 0.50, 0.082, wall)
         }
         if (deck) {
@@ -445,7 +455,6 @@ internal object Cockpits {
             m.box(p(0.540, 0.0, 0.508), Vec3(0.195, 0.155, 0.003), black)
             val n = spec.engineCount
             for (i in 0..n) m.box(p(0.52, (i - n / 2.0) * leverStep(n), 0.503), Vec3(0.10, 0.0025, 0.004), dark)
-            flightDeck(m, e, w, wall, spec.id)
         } else {
             // The rocket plane's panel comes down between the pilot's knees.
             if (plan.arch) m.box(p(0.72, e.y, 0.75), Vec3(0.05, 0.075, 0.18), panel)
@@ -465,23 +474,19 @@ internal object Cockpits {
             m.box(p(-0.26, -e.y, -0.07), Vec3(0.05, 0.13, 0.09), dark)
             for (s in listOf(-1.0, 1.0)) m.box(p(-0.19, -e.y + s * 0.09, 0.32), Vec3(0.012, 0.022, 0.32), greyKnob.shade(0.55f))
         }
-        if (plan.shell == Shell.FRAMED) framedCanopy(m, e, w, if (plan.arch) rgb(0.12, 0.122, 0.128) else rgb(0.13, 0.137, 0.145), plan.arch)
-        if (plan.shell == Shell.BUBBLE) {
-            val hoop = (0..10).map { val a = PI * it / 10; p(-0.42, e.y - w * cos(a), 0.15 - 0.62 * sin(a)) }
-            for (i in 0 until 10) m.cylinder(hoop[i], hoop[i + 1], 0.024, dark, 6)
-        }
+        CockpitWindows.build(m, spec, e, wall)
         if (plan.hud) {
             // The head-up display's glass, held at its sides, over its projector.
             val rim = rgb(0.055, 0.06, 0.06, 0.2)
-            for (s in listOf(-1.0, 1.0)) m.cylinder(p(GLASS_X + 0.06, e.y + s * GLASS_HALF, 0.20), p(GLASS_X, e.y + s * GLASS_HALF, GLASS_TOP), 0.0045, rim, 6)
+            for (s in listOf(-1.0, 1.0)) m.cylinder(p(GLASS_X + 0.08, e.y + s * GLASS_HALF, 0.045 + lip), p(GLASS_X, e.y + s * GLASS_HALF, GLASS_TOP), 0.0045, rim, 6)
             m.cylinder(p(GLASS_X, e.y - GLASS_HALF, GLASS_TOP), p(GLASS_X, e.y + GLASS_HALF, GLASS_TOP), 0.0025, rim, 6)
-            m.box(p(0.90, e.y, 0.195), Vec3(0.10, 0.125, 0.020), rim)
+            m.box(p(1.00, e.y, 0.070 + lip), Vec3(0.07, 0.080, 0.012), rim)
         }
 
         val pen = Pen(FloatArray(300000))
-        for (s in listOf(-1.0, 1.0)) sideWall(pen, e, mid + s * w, s, wall)
+        for (s in listOf(-1.0, 1.0)) sideWall(pen, Vec3(e.x, e.y, e.z + sill - 0.174), mid + s * w, s, wall)
         if (spec.id == "hb") overhead(pen, e, w)
-        onPanel(pen, e)
+        onPanel(pen, plan, e)
         // Shade under the glare shield, and the joints between the panel's plates.
         pen.lift = 0.001
         for (i in 0..3) {
@@ -568,62 +573,6 @@ internal object Cockpits {
                 else m.box(at, Vec3(0.004, 0.004, 0.010), if (pick == 5) greyKnob else bezel)
             }
         }
-    }
-
-    /** Window posts and roof of a flight deck, whose middle is at y = 0. */
-    private fun flightDeck(m: MeshBuilder, e: Vec3, w: Double, wall: FloatArray, id: String) {
-        fun p(x: Double, y: Double, z: Double) = Vec3(e.x + x, y, e.z + z)
-        val post = wall.shade(0.66f)
-        val heavy = id == "hb"
-        // Along the foot of the windows and along their tops: middle, front corner, side, back.
-        val foot = listOf(p(1.12, 0.0, 0.225), p(0.80, 0.93 * w, 0.185), p(0.16, w, 0.17), p(-0.32, w, 0.16))
-        val top = listOf(p(0.76, 0.0, -0.330), p(0.60, 0.80 * w, -0.315), p(0.13, 0.86 * w, -0.33), p(-0.32, 0.86 * w, -0.33))
-        fun Vec3.other() = Vec3(x, -y, z)
-        for (i in 0..3) {
-            if (i == 0 && heavy) {
-                // Two middle posts leaning together, and the box of dials over the windscreen.
-                for (s in listOf(-1.0, 1.0)) m.cylinder(foot[0] + Vec3(-0.02, s * 0.13, 0.0), top[0] + Vec3(0.0, s * 0.07, 0.0), 0.020, post, 8)
-                m.box(p(0.735, 0.0, -0.292), Vec3(0.033, 0.80 * w, 0.040), post)
-            } else m.cylinder(foot[i], top[i], if (i == 0) 0.026 else 0.030, post, 10)
-            if (i > 0) m.cylinder(foot[i].other(), top[i].other(), 0.030, post, 10)
-            if (i < 3) for (mirror in listOf(false, true)) {
-                val a = top[i].let { if (mirror) it.other() else it }; val b = top[i + 1].let { if (mirror) it.other() else it }
-                m.cylinder(a, b, 0.026, post, 8)
-                // The roof over it, up to the middle.
-                val za = e.z - 0.42 - 0.02 * i; val zb = za - 0.02
-                val a1 = Vec3(a.x - 0.10, a.y * 0.55, za); val b1 = Vec3(b.x - 0.10, b.y * 0.55, zb)
-                roof(m, a, b, b1, a1, wall.shade(0.75f))
-                roof(m, a1, b1, Vec3(b1.x, 0.0, zb - 0.01), Vec3(a1.x, 0.0, za - 0.01), wall.shade(0.75f))
-            }
-        }
-        for (s in listOf(-1.0, 1.0)) roof(m, p(-0.32, s * 0.86 * w, -0.33), p(-0.70, s * 0.86 * w, -0.44), p(-0.70, 0.0, -0.49), p(-0.42, s * 0.473 * w, -0.48), wall.shade(0.75f))
-        roof(m, p(-0.42, -0.473 * w, -0.48), p(-0.42, 0.0, -0.49), p(-0.70, 0.0, -0.49), p(-0.42, 0.473 * w, -0.48), wall.shade(0.75f))
-        for (s in listOf(-1.0, 1.0)) roof(m, p(-0.32, s * w, 0.17), p(-0.70, s * w, 0.17), p(-0.70, s * 0.86 * w, -0.44), p(-0.32, s * 0.86 * w, -0.33), wall)
-        roof(m, p(-0.70, -w, 0.16), p(-0.70, w, 0.16), p(-0.70, w, -0.50), p(-0.70, -w, -0.50), wall)
-        // The overhead panel, between the seats.
-        m.box(p(0.28, 0.0, -0.40), Vec3(0.24, 0.22, 0.022), dark)
-        for (i in 0..6) for (j in 0..7) if ((i * 5 + j * 3) % 4 != 0) m.box(p(0.08 + 0.065 * i, -0.175 + 0.05 * j, -0.370), Vec3(0.005, 0.005, 0.010), greyKnob)
-    }
-
-    /** A flat piece facing down and in, towards someone in the seat. */
-    private fun roof(m: MeshBuilder, a: Vec3, b: Vec3, c: Vec3, d: Vec3, col: FloatArray) {
-        val inside = Vec3((a.x + c.x) / 2 * 0.5 + 0.5 * a.x, 0.0, max(a.z, c.z) + 0.6)
-        if ((((b - a) cross (c - a)) dot (inside - a)) >= 0) m.quad(a, b, c, d, col) else m.quad(a, d, c, b, col)
-    }
-
-    /** The vee of a high-speed aircraft's windscreen, and the hoop where the canopy shuts against it. */
-    private fun framedCanopy(m: MeshBuilder, e: Vec3, w: Double, col: FloatArray, metal: Boolean) {
-        fun p(x: Double, y: Double, z: Double) = Vec3(e.x + x, e.y + y, e.z + z)
-        val hoop = (0..20).map { val a = PI * it / 20; val up = sin(a); p(0.46 - 0.10 * up, -w * cos(a) * (1 - 0.12 * up), 0.16 - 0.50 * up) }
-        for (i in 0 until 20) m.cylinder(hoop[i], hoop[i + 1], if (metal) 0.027 else 0.020, col, 12)
-        val nose = p(1.20, 0.0, if (metal) 0.19 else 0.24)
-        m.cylinder(nose, hoop[10], if (metal) 0.018 else 0.011, col, 8)
-        for (s in listOf(-1.0, 1.0)) m.cylinder(nose, p(0.46, s * w, 0.165), if (metal) 0.022 else 0.014, col, 8)
-        val back = (0..10).map { val a = PI * it / 10; p(-0.42, -w * cos(a), 0.15 - 0.56 * sin(a)) }
-        for (i in 0 until 10) m.cylinder(back[i], back[i + 1], 0.024, col, 8)
-        for (i in listOf(3, 7)) m.cylinder(hoop[2 * i], back[i], 0.018, col, 8)
-        // The rocket plane's canopy is metal, with only a window each side.
-        if (metal) for (i in 3..6) roof(m, hoop[2 * i], hoop[2 * i + 2], back[i + 1], back[i], col)
     }
 
     // ---- Dials -----------------------------------------------------------------------------------
@@ -856,8 +805,8 @@ internal object Cockpits {
     fun live(spec: AircraftSpec, t: Telemetry, e: Vec3, pen: Pen, seen: (Vec3) -> Boolean = { true }) {
         val plan = of(spec)
         pen.clear()
-        onPanel(pen, e)
-        for (g in plan.gauges) if (seen(PANEL_AT + Vec3.Y * g.u + PANEL_DOWN * g.v)) show(pen, spec, t, g)
+        onPanel(pen, plan, e)
+        for (g in plan.gauges) if (seen(PANEL_AT + Vec3(0.0, 0.0, plan.low) + Vec3.Y * g.u + PANEL_DOWN * g.v)) show(pen, spec, t, g)
         controls(pen, spec, t, e, plan)
     }
 

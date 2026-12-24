@@ -120,6 +120,17 @@ only pass/fail.
   and `isScreen` depend on it. `topEdge` is the panel's upper edge (the rocket plane's is an arch);
   `CockpitTest` keeps every instrument below it. The first `LIT` captions light up, so new ones that work go
   before the rest. The throttles and yokes are low on purpose: 4 cm higher they hide the middle panel.
+- **Windows and the nose outside** (`CockpitWindows.kt`, since 2026-12-24): `of` has one `WindowPlan` for each
+  aircraft, after photos. The single-seaters must stay different from each other: they shared one frame before,
+  and the owner said they felt like the same aircraft. Bend frames with `tube` and `sheet`; separate cylinders
+  left steps and open ends in mid-air, which the owner saw on the phone.
+- **`PartKind.PROW` is a copy of `NOSE`**, cut along the windscreen's foot, drawn in the cockpit view only. `NOSE`
+  is what is seen from outside. Paint on the nose keeps 1 to 8 mm above the skin in `heldDown`: at the
+  same height the two flicker. An aircraft whose nose can't be seen has no `PROW`.
+- **`WindowPlan.meets`** lowers the pilot's copy of the nose to a straight line (swb, m3r, m3b), because the 3D
+  models have no step at the windscreen. `foot` must lie on the skin, or on that line, to 3 cm.
+  Moving `cockpit` in `AircraftSpec` moves all of it, since places are measured from the eye.
+- **`CockpitPlan.low`** sets a panel lower (the fighter's and the rocket plane's) so the nose shows over it.
 - **The cockpit's depth is drawn before the ground**, with no colour, pushed back by a polygon
   offset. It looks redundant; without it a cockpit frame takes 6 to 10 ms longer on a laptop.
 - **`film()` is the last step of every shader that draws the world**, before `dither()`. A new

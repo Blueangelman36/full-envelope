@@ -130,15 +130,123 @@ class CockpitTest {
         for (spec in Aircraft.all) assertEquals(spec.name, spec.id == "asf", GlassSight.hasGlass(spec))
     }
 
+    private fun corners(m: FloatArray, i: Int, from: Vec3) = (0..2).map { k -> Vec3(m[i + k * 10].toDouble(), m[i + k * 10 + 1].toDouble(), m[i + k * 10 + 2].toDouble()) - from }
+
+    /** How high the skin [m] is at ([x], [y]) from [from], or null beside it. */
+    private fun topOf(m: FloatArray, from: Vec3, x: Double, y: Double): Double? = m.indices.step(30).mapNotNull { i ->
+        val (a, b, c) = corners(m, i, from)
+        val d = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)
+        val u = ((x - a.x) * (c.y - a.y) - (c.x - a.x) * (y - a.y)) / d
+        val v = ((b.x - a.x) * (y - a.y) - (x - a.x) * (b.y - a.y)) / d
+        if (abs(d) < 1e-9 || u < 0 || v < 0 || u + v > 1) null else a.z + (b.z - a.z) * u + (c.z - a.z) * v
+    }.minOrNull()
+
+    private fun meshOf(spec: AircraftSpec, kind: PartKind) = AircraftModels.build(spec).parts.first { it.kind == kind }.mesh
+
+    /** The glass has to stand on the nose that the pilot sees, or the ground shows between them. */
+    @Test
+    fun theWindscreenStandsOnTheNose() {
+        for (spec in Aircraft.all) {
+            val plan = CockpitWindows.of(spec); val foot = plan.foot
+            val middle = Vec3(spec.cockpit.x, 0.0, spec.cockpit.z)
+            // Where the pilot sees it held down, that copy; elsewhere the skin itself.
+            val skin = topOf(meshOf(spec, if (plan.meets != null) PartKind.PROW else PartKind.NOSE), middle, foot[0].x + 0.01, 0.0)
+            assertNotNull("${spec.name}: no nose in front of the windscreen", skin)
+            assertEquals("${spec.name}: the skin at the windscreen's foot", foot[0].z, skin!!, 0.03)
+        }
+    }
+
+    /** Which noses the pilot sees over the glare shield, looking straight ahead from the seat. */
+    @Test
+    fun theNoseShowsWhereItShould() {
+        for (spec in Aircraft.all) {
+            val plan = Cockpits.of(spec)
+            val lip = Math.toDegrees(kotlin.math.atan2(0.186 + plan.low, 0.795))
+            // The flying wing has none: its nose falls away faster than the pilot can look down past the glass.
+            val prow = AircraftModels.build(spec).parts.firstOrNull { it.kind == PartKind.PROW }?.mesh ?: FloatArray(0)
+            val highest = prow.indices.step(10).map { i ->
+                val d = Vec3(prow[i].toDouble(), prow[i + 1].toDouble(), prow[i + 2].toDouble()) - spec.cockpit
+                if (d.x < 1.0 || abs(d.y / d.x) > 0.3) 90.0 else Math.toDegrees(kotlin.math.atan2(d.z, kotlin.math.hypot(d.x, d.y)))
+            }.minOrNull() ?: 90.0
+            println("[${spec.name}] the glare shield ends %.1f degrees below level, the nose %.1f; ${prow.size / 30} triangles".format(lip, highest))
+            assertTrue("${spec.name}: the nose rises to $highest degrees below level and hides the runway", highest > 5.0)
+            if (spec.id in setOf("asf", "swb", "m3r", "m3b")) assertTrue("${spec.name}: the nose is out of sight", highest < lip - 1.0)
+        }
+    }
+
+    /** From 3 degrees up to 6 down, either side of any middle post, there is only glass. */
+    @Test
+    fun nothingStandsInFrontOfThePilot() {
+        for (spec in Aircraft.all) {
+            val mesh = meshOf(spec, PartKind.COCKPIT)
+            for (side in listOf(-7.0, 7.0)) for (down in listOf(-3.0, 0.0, 3.0, 6.0)) {
+                val a = Math.toRadians(side); val b = Math.toRadians(down)
+                val ray = Vec3(kotlin.math.cos(a) * kotlin.math.cos(b), kotlin.math.sin(a) * kotlin.math.cos(b), kotlin.math.sin(b))
+                val hit = mesh.indices.step(30).firstOrNull { i ->
+                    val (p, q, r) = corners(mesh, i, spec.cockpit)
+                    val s = listOf((p cross q) dot ray, (q cross r) dot ray, (r cross p) dot ray)
+                    (s.all { it > 0 } || s.all { it < 0 }) && ((p + q + r) dot ray) > 0
+                }
+                assertNull("${spec.name}: something $side degrees right and $down down, at ${hit?.let { corners(mesh, it, spec.cockpit) }}", hit)
+            }
+        }
+    }
+
+    /** From 1.5 degrees above the windscreen's foot, once something solid is reached no daylight comes after it. The rocket plane had a slit there. */
+    @Test
+    fun noDaylightUnderTheWindows() {
+        val gaps = ArrayList<String>()
+        for (spec in Aircraft.all) {
+            val mesh = meshOf(spec, PartKind.COCKPIT)
+            val plan = CockpitWindows.of(spec)
+            val shapes = mesh.indices.step(30).map { corners(mesh, it, spec.cockpit) }.filter { t -> t.any { it.x > 0.3 } && t.any { it.z > 0.0 } }
+            for (side in -24..24) {
+                val a = Math.toRadians(side + 0.37)
+                // A flight deck's middle post slants: glass shows under it.
+                if (plan.deck != null && abs(kotlin.math.atan2(-spec.cockpit.y, plan.foot[0].x) - a) < 0.05) continue
+                // The foot in this direction; none so far to the side means the side window, which slants.
+                val foot = (0..400).map { CockpitWindows.footAt(plan, plan.foot.last().y * (it / 200.0 - 1)) - Vec3(0.0, spec.cockpit.y, 0.0) }
+                    .minByOrNull { abs(kotlin.math.atan2(it.y, it.x) - a) }!!
+                if (abs(kotlin.math.atan2(foot.y, foot.x) - a) > 0.01) continue
+                val from = Math.toDegrees(kotlin.math.atan2(foot.z, kotlin.math.hypot(foot.x, foot.y)))
+                var solid = false
+                for (tenth in (from * 10).toInt() - 15..300) {
+                    val b = Math.toRadians(tenth / 10.0)
+                    val ray = Vec3(kotlin.math.cos(a) * kotlin.math.cos(b), kotlin.math.sin(a) * kotlin.math.cos(b), kotlin.math.sin(b))
+                    val hit = shapes.any { (p, q, r) ->
+                        val s0 = (p cross q) dot ray; val s1 = (q cross r) dot ray; val s2 = (r cross p) dot ray
+                        ((s0 >= 0 && s1 >= 0 && s2 >= 0) || (s0 <= 0 && s1 <= 0 && s2 <= 0)) && ((p + q + r) dot ray) > 0
+                    }
+                    if (solid && !hit) { gaps += "${spec.name} at $side degrees right, ${tenth / 10.0} down"; break }
+                    solid = solid || hit
+                }
+            }
+        }
+        assertTrue("daylight: $gaps", gaps.isEmpty())
+    }
+
+    /** The three single-seaters shared one canopy frame until 2026-12-24, and felt like one aircraft. */
+    @Test
+    fun everyAircraftHasItsOwnWindows() {
+        fun frame(spec: AircraftSpec) = MeshBuilder().also { CockpitWindows.build(it, spec, Vec3.ZERO, floatArrayOf(0.2f, 0.2f, 0.2f, 0.1f)) }.build()
+        val frames = Aircraft.all.map { it to frame(it) }
+        for ((i, a) in frames.withIndex()) {
+            assertTrue("${a.first.name}: no window frame", a.second.isNotEmpty() && a.second.all { it.isFinite() })
+            for (b in frames.drop(i + 1)) assertTrue("${a.first.name} and ${b.first.name} have the same frame", !a.second.contentEquals(b.second))
+        }
+    }
+
     /** Everything ahead of the pilot is left out in the cockpit view, or it comes up through the floor. */
     @Test
     fun noHullInsideTheCockpit() {
         for (spec in Aircraft.all) {
             val half = Cockpits.of(spec).half
+            // From the aircraft's middle, not the left-hand seat, or the space reaches out through the wall.
+            val middle = Vec3(spec.cockpit.x, 0.0, spec.cockpit.z)
             for (p in AircraftModels.build(spec).parts) {
                 if (p.kind in setOf(PartKind.NOSE, PartKind.PILOT, PartKind.CANOPY, PartKind.COCKPIT, PartKind.STROBES, PartKind.NOZZLE_GLOW)) continue
                 val inside = (p.mesh.indices step 10).count { i ->
-                    val d = Vec3(p.mesh[i].toDouble(), p.mesh[i + 1].toDouble(), p.mesh[i + 2].toDouble()) - spec.cockpit
+                    val d = Vec3(p.mesh[i].toDouble(), p.mesh[i + 1].toDouble(), p.mesh[i + 2].toDouble()) - middle
                     d.x in -0.6..0.8 && abs(d.y) < half * 0.9 && d.z in -0.4..0.45
                 }
                 assertEquals("${spec.name}: corners of ${p.kind} inside the cockpit", 0, inside)

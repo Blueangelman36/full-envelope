@@ -274,7 +274,7 @@ object Aircraft {
             Vec3(-4.81, -2.96, -3.11), Vec3(-4.81, 2.96, -3.11),   // fin tips
             Vec3(4.6, 0.0, -1.55),   // canopy
         ),
-        cockpit = Vec3(5.4, 0.0, -1.16),
+        cockpit = Vec3(5.4, 0.0, -1.02),
         nozzles = listOf(Vec3(-6.6, -0.6, 0.0), Vec3(-6.6, 0.6, 0.0)),
         wingtip = Vec3(-4.0, 6.8, 0.12),
         starts = JET_STARTS, cruiseAltM = 13716.0, cruiseMach = 1.5,
@@ -329,7 +329,7 @@ object Aircraft {
             Vec3(-4.16, -20.85, 0.69), Vec3(-4.16, 20.85, 0.69),   // wingtips
             Vec3(-6.04, -20.85, 0.69), Vec3(-6.04, 20.85, 0.69),
         ),
-        cockpit = Vec3(14.9, -0.45, -1.80),
+        cockpit = Vec3(14.9, -0.45, -1.85),
         nozzles = listOf(Vec3(-12.0, -4.38, 0.95), Vec3(-12.0, 4.38, 0.95), Vec3(-12.0, -2.98, 0.95), Vec3(-12.0, 2.98, 0.95)),
         wingtip = Vec3(-6.1, 20.8, 0.69),
         starts = JET_STARTS, cruiseAltM = 9144.0, cruiseMach = 0.9,
@@ -426,7 +426,7 @@ object Aircraft {
             Vec3(-13.36, -3.58, -3.71), Vec3(-13.36, 3.58, -3.71),
             Vec3(-12.45, -8.3, 0.08), Vec3(-12.45, 8.3, 0.08),   // wingtips
         ),
-        cockpit = Vec3(10.75, 0.0, -0.86),
+        cockpit = Vec3(10.75, 0.0, -0.92),
         nozzles = listOf(Vec3(-13.5, -4.24, -0.24), Vec3(-13.5, 4.24, -0.24)),
         wingtip = Vec3(-12.1, 8.45, 0.08),
         starts = JET_STARTS, cruiseAltM = 22860.0, cruiseMach = 3.0,
@@ -486,7 +486,7 @@ object Aircraft {
             Vec3(-28.6, -4.39, -4.83), Vec3(-28.6, 4.39, -4.83),   // fins
             Vec3(-27.0, -16.0, 0.2), Vec3(-27.0, 16.0, 0.2), Vec3(-28.04, -16.0, 0.2), Vec3(-28.04, 16.0, 0.2),   // wingtips
         ),
-        cockpit = Vec3(20.1, -0.5, -1.80),
+        cockpit = Vec3(20.1, -0.5, -1.95),
         nozzles = listOf(
             Vec3(-26.6, -3.63, 1.0), Vec3(-26.6, 3.63, 1.0), Vec3(-26.6, -2.18, 1.0), Vec3(-26.6, 2.18, 1.0),
             Vec3(-26.6, -0.73, 1.0), Vec3(-26.6, 0.73, 1.0),
@@ -544,7 +544,7 @@ object Aircraft {
             Vec3(-10.25, -28.2, -0.47), Vec3(-10.25, 28.2, -0.47),   // wingtips
             Vec3(-7.1, -28.2, -0.47), Vec3(-7.1, 28.2, -0.47),
         ),
-        cockpit = Vec3(20.6, -0.55, -1.35),
+        cockpit = Vec3(20.6, -0.55, -1.62),
         nozzles = listOf(
             Vec3(0.75, -18.1, 0.45), Vec3(0.75, 18.1, 0.45), Vec3(6.6, -10.3, 0.35), Vec3(6.6, 10.3, 0.35),
         ),
@@ -595,7 +595,7 @@ object Aircraft {
             Vec3(-2.43, -3.4, -0.03), Vec3(-2.43, 3.4, -0.03),   // wingtips
             Vec3(-6.94, -2.64, 0.5), Vec3(-6.94, 2.64, 0.5),   // tailplanes
         ),
-        cockpit = Vec3(3.75, 0.0, -0.60),
+        cockpit = Vec3(3.75, 0.0, -0.66),
         nozzles = listOf(Vec3(-7.8, 0.0, 0.0)),
         wingtip = Vec3(-3.3, 3.4, -0.04),
         starts = listOf(StartPoint.DROP, StartPoint.MATED, StartPoint.HIGH_FAST, StartPoint.APPROACH),
